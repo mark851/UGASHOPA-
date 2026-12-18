@@ -1,5 +1,6 @@
 import { Timestamp } from 'firebase/firestore';
 import { HeroSlide, WHATSAPP_NUMBER } from '../data/catalog';
+import { broadcastStoreConfigUpdate, saveLocalStoreConfig } from './localStoreDb';
 import {
   MediaAsset,
   Product,
@@ -23,7 +24,9 @@ const STORE_MEDIA_CACHE_KEY = 'dorah_fashions_media_cache_v2';
 
 export interface StoreConfigCache {
   banners?: HeroSlide[];
+  bannersCleared?: boolean;
   products?: Product[];
+  productsCleared?: boolean;
   vouchers?: PromoVoucher[];
   media?: MediaAsset[];
   mediaCleared?: boolean;
@@ -48,22 +51,25 @@ export function readStoreConfigCache(): StoreConfigCache | null {
 }
 
 export function writeStoreConfigCache(patch: Partial<StoreConfigCache>): void {
-  const { media, ...corePatch } = patch;
+  const stampedPatch: Partial<StoreConfigCache> = { ...patch, updatedAtMs: Date.now() };
+  void saveLocalStoreConfig(stampedPatch);
+  broadcastStoreConfigUpdate(stampedPatch);
+
+  const { media, ...corePatch } = stampedPatch;
   if (Object.keys(corePatch).length > 0) {
     try {
       const raw = localStorage.getItem(STORE_CONFIG_CACHE_KEY);
       const existing = raw ? (JSON.parse(raw) as StoreConfigCache) : {};
-      const merged: StoreConfigCache = { ...existing, ...corePatch, updatedAtMs: Date.now() };
+      const merged: StoreConfigCache = { ...existing, ...corePatch };
       localStorage.setItem(STORE_CONFIG_CACHE_KEY, JSON.stringify(merged));
     } catch {
-      // Ignore localStorage quota exceeded errors; Firestore remains authoritative
+      // IndexedDB holds large image payloads safely even when localStorage exceeds 5MB
     }
   }
   if (media !== undefined) {
     try {
       localStorage.setItem(STORE_MEDIA_CACHE_KEY, JSON.stringify(media));
     } catch {
-      // If media exceeds browser 5MB localStorage, keep core config cached and rely on Firestore
       try {
         localStorage.removeItem(STORE_MEDIA_CACHE_KEY);
       } catch {

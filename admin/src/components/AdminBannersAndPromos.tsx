@@ -56,21 +56,31 @@ export const AdminBannersSection: React.FC<AdminBannersSectionProps> = ({
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const compressed = await compressImageFile(file, 1280, 0.82, 420000);
-    await updateSlide({ image: compressed });
-    const label = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 48) || 'Banner Image';
-    await onAddMediaAsset({ label, url: compressed, category: 'Banners' });
-    e.target.value = '';
+    setSaving(true);
+    try {
+      const compressed = await compressImageFile(file, 1200, 0.78, 240000);
+      await updateSlide({ image: compressed });
+      const label = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 48) || 'Banner Image';
+      await onAddMediaAsset({ label, url: compressed, category: 'Banners' });
+    } finally {
+      setSaving(false);
+      e.target.value = '';
+    }
   };
 
   const handleLibraryUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
-    for (const file of files) {
-      const compressed = await compressImageFile(file, 1080, 0.8, 320000);
-      const label = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 48) || 'Uploaded Image';
-      await onAddMediaAsset({ label, url: compressed, category: 'Banners' });
+    setSaving(true);
+    try {
+      for (const file of files) {
+        const compressed = await compressImageFile(file, 960, 0.74, 180000);
+        const label = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 48) || 'Uploaded Image';
+        await onAddMediaAsset({ label, url: compressed, category: 'Banners' });
+      }
+    } finally {
+      setSaving(false);
+      e.target.value = '';
     }
-    e.target.value = '';
   };
 
   const handleMove = async (dir: -1 | 1) => {

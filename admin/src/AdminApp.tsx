@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   collection,
@@ -9,7 +9,6 @@ import {
   onSnapshot,
   query,
   serverTimestamp,
-  setDoc,
   updateDoc,
 } from 'firebase/firestore';
 import { AdminPortal } from './components/AdminPortal';
@@ -28,32 +27,33 @@ import {
   db,
   handleFirestoreError,
   isFirestoreQuotaExceeded,
-  isFirestoreQuotaOrUnavailableError,
   noteFirestoreError,
   OperationType,
   signInWithGoogle,
   signOutUser,
   testConnection,
 } from './lib/firebase';
-import { fitProductDocUnderLimit, recompressDataUrl } from './lib/imageUtils';
+import { recompressDataUrl } from './lib/imageUtils';
+import { readLocalStoreConfig } from './lib/localStoreDb';
+import {
+  addServerMediaAsset,
+  clearServerMediaLibrary,
+  fetchServerStoreConfig,
+  saveServerStoreConfig,
+  uploadImageToServer,
+} from './lib/mediaApi';
 import {
   DEFAULT_SETTINGS,
   parseSellerListingDoc,
-  parseStoreBannerDoc,
-  parseStoreMediaDoc,
-  parseStoreProductDoc,
   readStoreConfigCache,
   sanitizeFirestoreId,
-  stripUndefined,
   toMillis,
   writeStoreConfigCache,
 } from './lib/storeUtils';
 import {
-  DeliveryMethod,
   MediaAsset,
   Order,
   OrderStatus,
-  PaymentMethod,
   Product,
   ProductReview,
   PromoVoucher,
@@ -68,119 +68,25 @@ async function runInChunks<T>(items: T[], chunkSize: number, fn: (item: T) => Pr
   }
 }
 
-function buildProductPayload(product: Product, sortOrder: number, updatedBy: string) {
-  const safeId = sanitizeFirestoreId(product.id, 'prod');
-  const raw: Record<string, unknown> = {
-    id: safeId,
-    sortOrder,
-    name: String(product.name || 'Untitled Product').slice(0, 160),
-    brand: String(product.brand || 'UGASHOPA').slice(0, 100),
-    category: String(product.category || 'Clothes').slice(0, 80),
-    price: Number(product.price || 0),
-    image: String(product.image || ''),
-    description: String(product.description || '').slice(0, 4000),
-    specs: Array.isArray(product.specs) ? product.specs.slice(0, 30) : [],
-    rating: typeof product.rating === 'number' ? Math.min(5, Math.max(0, product.rating)) : 4.8,
-    reviewCount: typeof product.reviewCount === 'number' ? Math.max(0, product.reviewCount) : 0,
-    stock: Math.max(0, Number(product.stock || 0)),
-    initialStock: Math.max(0, Number(product.initialStock || product.stock || 0)),
-    isFlashSale: Boolean(product.isFlashSale),
-    isOfficialStore: product.isOfficialStore !== undefined ? Boolean(product.isOfficialStore) : true,
-    isExpress: Boolean(product.isExpress),
-  };
-  if (product.audience === 'Ladies' || product.audience === 'Men' || product.audience === 'Unisex') {
-    raw.audience = product.audience;
-  }
-  if (typeof product.discountPercent === 'number' && product.discountPercent >= 0) {
-    raw.discountPercent = product.discountPercent;
-  }
-  if (Array.isArray(product.images)) {
-    raw.images = product.images.map(String).filter(Boolean).slice(0, 20);
-  }
-  if (Array.isArray(product.variants) && product.variants.length > 0) {
-    raw.variants = product.variants.slice(0, 25);
-  }
-
-  const fingerprint = JSON.stringify(stripUndefined(raw));
-  return {
-    safeId,
-    fingerprint,
-    docData: {
-      ...stripUndefined(raw),
-      updatedBy: updatedBy.slice(0, 160),
-      updatedAt: serverTimestamp(),
-    },
-  };
-}
-
-function buildBannerPayload(slide: HeroSlide, sortOrder: number, updatedBy: string) {
-  const safeId = sanitizeFirestoreId(slide.id, 'slide');
-  const raw: Record<string, unknown> = {
-    id: safeId,
-    sortOrder,
-    eyebrow: String(slide.eyebrow || '').slice(0, 120),
-    title: String(slide.title || '').slice(0, 200),
-    subtitle: String(slide.subtitle || '').slice(0, 500),
-    ctaLabel: String(slide.ctaLabel || 'Shop Now').slice(0, 80),
-    filterCategory: String(slide.filterCategory || 'All').slice(0, 80),
-    image: String(slide.image || ''),
-    accentBg: String(slide.accentBg || 'from-[#1C1B1A]/85 via-[#1C1B1A]/50 to-transparent').slice(0, 160),
-  };
-  if (typeof slide.onlyFlash === 'boolean') {
-    raw.onlyFlash = slide.onlyFlash;
-  }
-  const fingerprint = JSON.stringify(stripUndefined(raw));
-  return {
-    safeId,
-    fingerprint,
-    docData: {
-      ...stripUndefined(raw),
-      updatedBy: updatedBy.slice(0, 160),
-      updatedAt: serverTimestamp(),
-    },
-  };
-}
-
-function buildMediaPayload(asset: MediaAsset, updatedBy: string) {
-  const safeId = sanitizeFirestoreId(asset.id, 'img');
-  const raw: Record<string, unknown> = {
-    id: safeId,
-    label: String(asset.label || 'Uploaded Image').slice(0, 120),
-    url: String(asset.url || ''),
-  };
-  if (asset.category) {
-    raw.category = String(asset.category).slice(0, 60);
-  }
-  if (typeof asset.createdAtMs === 'number') {
-    raw.createdAtMs = asset.createdAtMs;
-  }
-  const fingerprint = JSON.stringify(stripUndefined(raw));
-  return {
-    safeId,
-    fingerprint,
-    docData: {
-      ...stripUndefined(raw),
-      updatedBy: updatedBy.slice(0, 160),
-      updatedAt: serverTimestamp(),
-    },
-  };
-}
-
 export default function AdminApp() {
   const [initialCache] = useState(() => readStoreConfigCache());
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const hasCachedProducts = Boolean(initialCache?.products && initialCache.products.length > 0);
-  const hasCachedBanners = Boolean(initialCache?.banners && initialCache.banners.length > 0);
+  const hasCachedProducts = Boolean(
+    initialCache?.productsCleared || (initialCache?.products && initialCache.products.length > 0),
+  );
+  const hasCachedBanners = Boolean(
+    initialCache?.bannersCleared || (initialCache?.banners && initialCache.banners.length > 0),
+  );
   const [configLoaded, setConfigLoaded] = useState<boolean>(
     () => hasCachedProducts && hasCachedBanners,
   );
 
   const [products, setProducts] = useState<Product[]>(() =>
-    hasCachedProducts ? initialCache!.products! : [],
+    initialCache?.productsCleared ? [] : hasCachedProducts ? initialCache!.products! : [],
   );
   const [bannerSlides, setBannerSlides] = useState<HeroSlide[]>(() =>
-    hasCachedBanners ? initialCache!.banners! : [],
+    initialCache?.bannersCleared ? [] : hasCachedBanners ? initialCache!.banners! : [],
   );
   const [vouchers, setVouchers] = useState<PromoVoucher[]>(() =>
     (initialCache?.vouchers && initialCache.vouchers.length > 0 ? initialCache.vouchers : VOUCHERS).filter(
@@ -198,20 +104,23 @@ export default function AdminApp() {
   const [sellerListings, setSellerListings] = useState<SellerListing[]>([]);
   const [cloudReviews, setCloudReviews] = useState<ProductReview[]>([]);
   const [toastMsg, setToastMsg] = useState('');
-
-  const storeProductDocsRef = useRef<Map<string, string>>(new Map());
-  const storeBannerDocsRef = useRef<Map<string, string>>(new Map());
-  const storeMediaDocsRef = useRef<Map<string, string>>(new Map());
-  const legacyNeedsMarkerRef = useRef({ products: true, banners: true, media: true });
+  const [connectionChecked, setConnectionChecked] = useState(false);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
     window.setTimeout(() => {
       setToastMsg((prev) => (prev === msg ? '' : prev));
-    }, 2600);
+    }, 3000);
   };
 
-  const [connectionChecked, setConnectionChecked] = useState(false);
+  const getAdminIdToken = async (): Promise<string | undefined> => {
+    if (!user) return undefined;
+    try {
+      return await user.getIdToken();
+    } catch {
+      return undefined;
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -228,205 +137,74 @@ export default function AdminApp() {
     };
   }, []);
 
-  // Load Storefront catalog, banners, media, and settings via direct getDocs
+  // Load banners, products, image library, vouchers, and settings from our own server API + IndexedDB (zero Firebase Firestore!)
   useEffect(() => {
     let active = true;
 
-    const applyFallbackCatalog = () => {
-      setBannerSlides((prev) =>
-        prev.length > 0
-          ? prev
-          : initialCache?.banners && initialCache.banners.length > 0
-            ? initialCache.banners
-            : HERO_SLIDES,
-      );
-      setProducts((prev) =>
-        prev.length > 0
-          ? prev
-          : initialCache?.products && initialCache.products.length > 0
-            ? initialCache.products
-            : PRODUCTS,
-      );
-      setMediaLibrary((prev) => {
-        if (initialCache?.mediaCleared) return [];
-        if (prev.length > 0) return prev;
-        if (Array.isArray(initialCache?.media) && initialCache!.media.length > 0) {
-          return initialCache!.media;
-        }
-        return DEFAULT_MEDIA_LIBRARY;
-      });
-      setConfigLoaded(true);
-    };
-
     const loadAdminCatalog = async () => {
-      if (isFirestoreQuotaExceeded()) {
-        applyFallbackCatalog();
-        return;
-      }
-      const [configRes, productsRes, bannersRes, mediaRes] = await Promise.allSettled([
-        getDocs(query(collection(db, 'storeConfig'), limit(10))),
-        getDocs(query(collection(db, 'storeProducts'), limit(200))),
-        getDocs(query(collection(db, 'storeBanners'), limit(30))),
-        getDocs(query(collection(db, 'storeMedia'), limit(200))),
+      const [idbCache, serverState] = await Promise.all([
+        readLocalStoreConfig(),
+        fetchServerStoreConfig(),
       ]);
-
       if (!active) return;
 
-      let legacyProducts: Product[] | undefined;
-      let legacyBanners: HeroSlide[] | undefined;
-      let legacyMedia: MediaAsset[] | undefined;
-      let nextVouchers: PromoVoucher[] | undefined;
-      let nextSettings: StoreSettings | undefined;
-      let legacyServerChecked = false;
-      let anyFailed = false;
+      const localMerged = { ...(initialCache || {}), ...(idbCache || {}) };
+      const hasServer = Boolean(
+        serverState &&
+          (serverState.banners !== undefined ||
+            serverState.bannersCleared ||
+            serverState.products !== undefined ||
+            serverState.productsCleared ||
+            serverState.media !== undefined ||
+            serverState.mediaCleared ||
+            serverState.vouchers !== undefined ||
+            serverState.settings !== undefined),
+      );
+      const source = hasServer ? { ...localMerged, ...serverState } : localMerged;
 
-      if (configRes.status === 'fulfilled') {
-        const snap = configRes.value;
-        legacyServerChecked = !snap.metadata.fromCache;
-        const docMap = new Map<string, Record<string, unknown>>();
-        snap.docs.forEach((d) => docMap.set(d.id, d.data() as Record<string, unknown>));
+      const nextBanners = source.bannersCleared
+        ? []
+        : Array.isArray(source.banners) && source.banners.length > 0
+          ? source.banners
+          : HERO_SLIDES;
 
-        const bannersData = docMap.get('banners');
-        legacyBanners =
-          bannersData && Array.isArray(bannersData.items)
-            ? (bannersData.items as HeroSlide[])
-            : undefined;
-        legacyNeedsMarkerRef.current.banners = !legacyBanners || legacyBanners.length > 0;
+      const nextProducts = source.productsCleared
+        ? []
+        : Array.isArray(source.products) && source.products.length > 0
+          ? source.products
+          : PRODUCTS;
 
-        const productsData = docMap.get('products');
-        legacyProducts =
-          productsData && Array.isArray(productsData.items)
-            ? (productsData.items as Product[])
-            : undefined;
-        legacyNeedsMarkerRef.current.products = !legacyProducts || legacyProducts.length > 0;
-
-        const mediaData = docMap.get('media');
-        legacyMedia =
-          mediaData && Array.isArray(mediaData.items)
-            ? (mediaData.items as MediaAsset[])
-            : undefined;
-        legacyNeedsMarkerRef.current.media = !legacyMedia || legacyMedia.length > 0;
-
-        const vouchersData = docMap.get('vouchers');
-        nextVouchers =
-          vouchersData && Array.isArray(vouchersData.items)
-            ? (vouchersData.items as PromoVoucher[]).filter((v) => v.discountType === 'percent')
-            : legacyServerChecked
-              ? VOUCHERS
-              : undefined;
-
-        const settingsData = docMap.get('settings');
-        nextSettings =
-          settingsData && settingsData.settings && typeof settingsData.settings === 'object'
-            ? { ...DEFAULT_SETTINGS, ...(settingsData.settings as Partial<StoreSettings>) }
-            : undefined;
-      } else {
-        anyFailed = true;
-        noteFirestoreError(configRes.reason, OperationType.LIST, 'storeConfig');
-      }
-
-      let collectionProducts: Product[] = [];
-      if (productsRes.status === 'fulfilled') {
-        const nextFingerprints = new Map<string, string>();
-        collectionProducts = productsRes.value.docs
-          .map((d) => {
-            const p = parseStoreProductDoc(d.id, d.data() as Record<string, unknown>);
-            const { safeId, fingerprint } = buildProductPayload(p, p.sortOrder, ADMIN_EMAIL);
-            nextFingerprints.set(safeId, fingerprint);
-            return p;
-          })
-          .sort((a, b) => a.sortOrder - b.sortOrder)
-          .map(({ sortOrder: _sort, ...rest }) => rest);
-        storeProductDocsRef.current = nextFingerprints;
-      } else {
-        anyFailed = true;
-        noteFirestoreError(productsRes.reason, OperationType.LIST, 'storeProducts');
-      }
-
-      let collectionBanners: HeroSlide[] = [];
-      if (bannersRes.status === 'fulfilled') {
-        const nextFingerprints = new Map<string, string>();
-        collectionBanners = bannersRes.value.docs
-          .map((d) => {
-            const s = parseStoreBannerDoc(d.id, d.data() as Record<string, unknown>);
-            const { safeId, fingerprint } = buildBannerPayload(s, s.sortOrder, ADMIN_EMAIL);
-            nextFingerprints.set(safeId, fingerprint);
-            return s;
-          })
-          .sort((a, b) => a.sortOrder - b.sortOrder)
-          .map(({ sortOrder: _sort, ...rest }) => rest);
-        storeBannerDocsRef.current = nextFingerprints;
-      } else {
-        anyFailed = true;
-        noteFirestoreError(bannersRes.reason, OperationType.LIST, 'storeBanners');
-      }
-
-      let collectionMedia: MediaAsset[] = [];
-      if (mediaRes.status === 'fulfilled') {
-        const nextFingerprints = new Map<string, string>();
-        collectionMedia = mediaRes.value.docs
-          .map((d) => {
-            const m = parseStoreMediaDoc(d.id, d.data() as Record<string, unknown>);
-            const { safeId, fingerprint } = buildMediaPayload(m, ADMIN_EMAIL);
-            nextFingerprints.set(safeId, fingerprint);
-            return m;
-          })
-          .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
-        storeMediaDocsRef.current = nextFingerprints;
-      } else {
-        anyFailed = true;
-        noteFirestoreError(mediaRes.reason, OperationType.LIST, 'storeMedia');
-      }
-
-      const nextBanners =
-        collectionBanners.length > 0
-          ? collectionBanners
-          : legacyBanners && legacyBanners.length > 0
-            ? legacyBanners
-            : initialCache?.banners && initialCache.banners.length > 0
-              ? initialCache.banners
-              : HERO_SLIDES;
-
-      const nextProducts =
-        collectionProducts.length > 0
-          ? collectionProducts
-          : legacyProducts && legacyProducts.length > 0
-            ? legacyProducts
-            : initialCache?.products && initialCache.products.length > 0
-              ? initialCache.products
-              : PRODUCTS;
-
-      const nextMedia =
-        collectionMedia.length > 0
-          ? collectionMedia
-          : legacyMedia && legacyMedia.length > 0
-            ? legacyMedia
-            : initialCache?.mediaCleared || (legacyServerChecked && !anyFailed && mediaRes.status === 'fulfilled')
-              ? []
-              : initialCache?.media && initialCache.media.length > 0
-                ? initialCache.media
-                : DEFAULT_MEDIA_LIBRARY;
+      const nextMedia = source.mediaCleared
+        ? []
+        : Array.isArray(source.media) && source.media.length > 0
+          ? source.media
+          : DEFAULT_MEDIA_LIBRARY;
 
       setBannerSlides(nextBanners);
       setProducts(nextProducts);
       setMediaLibrary(nextMedia);
-      if (nextVouchers) setVouchers(nextVouchers);
-      if (nextSettings) setStoreSettings(nextSettings);
 
-      if (!anyFailed && (legacyServerChecked || collectionProducts.length > 0 || collectionBanners.length > 0)) {
+      if (Array.isArray(source.vouchers) && source.vouchers.length > 0) {
+        setVouchers(source.vouchers.filter((v) => v.discountType === 'percent'));
+      }
+      if (source.settings) {
+        setStoreSettings({ ...DEFAULT_SETTINGS, ...source.settings });
+      }
+
+      if (hasServer && serverState) {
         writeStoreConfigCache({
-          banners: nextBanners,
-          products: nextProducts,
-          media: nextMedia,
-          mediaCleared: nextMedia.length === 0,
-          ...(nextVouchers ? { vouchers: nextVouchers } : {}),
-          ...(nextSettings ? { settings: nextSettings } : {}),
+          ...(serverState.banners !== undefined ? { banners: nextBanners, bannersCleared: Boolean(serverState.bannersCleared) } : {}),
+          ...(serverState.products !== undefined ? { products: nextProducts, productsCleared: Boolean(serverState.productsCleared) } : {}),
+          ...(serverState.media !== undefined ? { media: nextMedia, mediaCleared: Boolean(serverState.mediaCleared) } : {}),
+          ...(Array.isArray(serverState.vouchers) ? { vouchers: serverState.vouchers.filter((v) => v.discountType === 'percent') } : {}),
+          ...(serverState.settings ? { settings: { ...DEFAULT_SETTINGS, ...serverState.settings } } : {}),
         });
       }
+
       setConfigLoaded(true);
     };
 
-    loadAdminCatalog().catch(() => applyFallbackCatalog());
+    void loadAdminCatalog();
     return () => {
       active = false;
     };
@@ -465,7 +243,7 @@ export default function AdminApp() {
     };
   }, [authReady, connectionChecked]);
 
-  // Admin-only live subscriptions for all orders & seller listings
+  // Admin-only live subscriptions for orders & seller listings
   useEffect(() => {
     if (!authReady || !connectionChecked || !user || isFirestoreQuotaExceeded()) {
       setOrders([]);
@@ -539,24 +317,6 @@ export default function AdminApp() {
     return combined.sort((a, b) => b.createdAtMs - a.createdAtMs);
   }, [cloudReviews]);
 
-  const clearLegacyConfigMarker = async (
-    configId: 'products' | 'banners' | 'media',
-    updatedBy: string,
-  ) => {
-    if (!legacyNeedsMarkerRef.current[configId]) return;
-    try {
-      await setDoc(doc(db, 'storeConfig', configId), {
-        id: configId,
-        items: [],
-        updatedBy: updatedBy.slice(0, 160),
-        updatedAt: serverTimestamp(),
-      });
-      legacyNeedsMarkerRef.current[configId] = false;
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `storeConfig/${configId}`);
-    }
-  };
-
   const handleUpdateOrderStatus = async (orderId: string, status: OrderStatus) => {
     if (!user) return;
     const path = `orders/${orderId}`;
@@ -571,49 +331,202 @@ export default function AdminApp() {
     }
   };
 
-  const syncProductsToFirestore = async (next: Product[], successMsg: string) => {
-    if (!user) return;
-    const updatedBy = user.email || ADMIN_EMAIL;
-    const fitted = await Promise.all(next.map((item) => fitProductDocUnderLimit(item)));
-    const prepared = fitted.map((item, idx) => {
-      const built = buildProductPayload(item, idx, updatedBy);
-      return { item: { ...item, id: built.safeId }, ...built };
-    });
+  // --- Image, Banner, Product, Voucher, Settings handlers (NO Firebase Firestore!) ---
 
-    const existingMap = storeProductDocsRef.current;
-    const nextIds = new Set(prepared.map((p) => p.safeId));
-    const toWrite = prepared.filter((p) => existingMap.get(p.safeId) !== p.fingerprint);
-    const toDelete = Array.from(existingMap.keys()).filter((id) => !nextIds.has(id));
+  const resolveUploadedImageUrl = async (dataUrl: string, filename?: string): Promise<string> => {
+    if (!dataUrl || !dataUrl.startsWith('data:image/')) return dataUrl;
+    const token = await getAdminIdToken();
+    const uploadedUrl = await uploadImageToServer(dataUrl, filename, token);
+    return uploadedUrl || dataUrl;
+  };
 
-    try {
-      await runInChunks(toWrite, 5, async (entry) => {
-        await setDoc(doc(db, 'storeProducts', entry.safeId), entry.docData);
-      });
-      await runInChunks(toDelete, 10, async (id) => {
-        await deleteDoc(doc(db, 'storeProducts', id));
-      });
-      await clearLegacyConfigMarker('products', updatedBy);
+  const syncProducts = async (next: Product[], successMsg: string) => {
+    const token = await getAdminIdToken();
+    const resolved = await Promise.all(
+      next.map(async (item) => {
+        const primary = item.image ? await resolveUploadedImageUrl(item.image, item.name) : '';
+        const gallery = Array.isArray(item.images)
+          ? await Promise.all(
+              item.images.map((url) => resolveUploadedImageUrl(url, item.name)),
+            )
+          : undefined;
+        return {
+          ...item,
+          id: sanitizeFirestoreId(item.id, 'prod'),
+          image: primary || gallery?.[0] || '',
+          ...(gallery ? { images: Array.from(new Set(gallery.filter(Boolean))) } : {}),
+        };
+      }),
+    );
 
-      const nextMap = new Map<string, string>();
-      prepared.forEach((p) => nextMap.set(p.safeId, p.fingerprint));
-      storeProductDocsRef.current = nextMap;
+    const saved = await saveServerStoreConfig(
+      { products: resolved, productsCleared: resolved.length === 0 },
+      token,
+    );
+    const finalList = Array.isArray(saved?.products) ? saved.products : resolved;
 
-      const cleanList = prepared.map((p) => p.item);
-      setProducts(cleanList);
-      writeStoreConfigCache({ products: cleanList });
-      showToast(successMsg);
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'storeProducts');
-    }
+    setProducts(finalList);
+    writeStoreConfigCache({ products: finalList, productsCleared: finalList.length === 0 });
+    showToast(saved ? successMsg : `${successMsg} (saved on this browser)`);
   };
 
   const handleSaveProducts = async (next: Product[]) => {
-    await syncProductsToFirestore(next, 'Catalog saved to store');
+    await syncProducts(next, 'Catalog updated');
   };
 
   const handleResetCatalog = async () => {
-    await syncProductsToFirestore(PRODUCTS, 'Default catalog restored');
+    await syncProducts(PRODUCTS, 'Default catalog restored');
   };
+
+  const syncBanners = async (next: HeroSlide[], successMsg: string) => {
+    const token = await getAdminIdToken();
+    const resolved = await Promise.all(
+      next.map(async (slide) => {
+        const safeImg = slide.image ? await resolveUploadedImageUrl(slide.image, slide.title) : '';
+        return {
+          ...slide,
+          id: sanitizeFirestoreId(slide.id, 'slide'),
+          image: safeImg,
+        };
+      }),
+    );
+
+    const saved = await saveServerStoreConfig(
+      { banners: resolved, bannersCleared: resolved.length === 0 },
+      token,
+    );
+    const finalList = Array.isArray(saved?.banners) ? saved.banners : resolved;
+
+    setBannerSlides(finalList);
+    writeStoreConfigCache({ banners: finalList, bannersCleared: finalList.length === 0 });
+    showToast(saved ? successMsg : `${successMsg} (saved on this browser)`);
+  };
+
+  const handleSaveSlides = async (next: HeroSlide[]) => {
+    await syncBanners(next, 'Hero banners published');
+  };
+
+  const handleResetSlides = async () => {
+    await syncBanners(HERO_SLIDES, 'Default banners restored');
+  };
+
+  const handleSaveVouchers = async (next: PromoVoucher[]) => {
+    const token = await getAdminIdToken();
+    const saved = await saveServerStoreConfig({ vouchers: next }, token);
+    const finalList = Array.isArray(saved?.vouchers)
+      ? saved.vouchers.filter((v) => v.discountType === 'percent')
+      : next;
+    setVouchers(finalList);
+    writeStoreConfigCache({ vouchers: finalList });
+    showToast(saved ? 'Vouchers updated' : 'Vouchers saved on this browser');
+  };
+
+  const syncMedia = async (next: MediaAsset[], successMsg: string) => {
+    const token = await getAdminIdToken();
+    const resolved = await Promise.all(
+      next.map(async (asset) => {
+        const cleanUrl = asset.url.trim();
+        const uploadedUrl = await resolveUploadedImageUrl(cleanUrl, asset.label);
+        return {
+          ...asset,
+          id: sanitizeFirestoreId(asset.id, 'img'),
+          url: uploadedUrl,
+        };
+      }),
+    );
+
+    const saved = await saveServerStoreConfig(
+      { media: resolved, mediaCleared: resolved.length === 0 },
+      token,
+    );
+    const finalList = Array.isArray(saved?.media) ? saved.media : resolved;
+
+    setMediaLibrary(finalList);
+    writeStoreConfigCache({ media: finalList, mediaCleared: finalList.length === 0 });
+    showToast(saved ? successMsg : `${successMsg} (saved on this browser)`);
+  };
+
+  const handleSaveMediaLibrary = async (next: MediaAsset[]) => {
+    await syncMedia(next, 'Image library updated');
+  };
+
+  const handleResetMediaLibrary = async () => {
+    await syncMedia(DEFAULT_MEDIA_LIBRARY, 'Default images restored');
+  };
+
+  const handleClearMediaLibrary = async () => {
+    const token = await getAdminIdToken();
+    const ok = await clearServerMediaLibrary(token);
+    setMediaLibrary([]);
+    writeStoreConfigCache({ media: [], mediaCleared: true });
+    showToast(
+      ok
+        ? 'All storefront images deleted — ready to upload yours'
+        : 'All images deleted on this browser',
+    );
+  };
+
+  const handleAddMediaAsset = async (asset: Omit<MediaAsset, 'id' | 'createdAtMs'>) => {
+    const cleanUrl = asset.url.trim();
+    if (!cleanUrl) return;
+    if (mediaLibrary.some((m) => m.url === cleanUrl)) return;
+
+    const token = await getAdminIdToken();
+    const safeUrl = cleanUrl.startsWith('data:image/')
+      ? await recompressDataUrl(cleanUrl, 1200, 0.82, 950000)
+      : cleanUrl;
+
+    const serverRes = await addServerMediaAsset(
+      {
+        label: (asset.label.trim() || 'Uploaded Image').slice(0, 120),
+        url: safeUrl,
+        category: asset.category || 'Banners',
+      },
+      token,
+    );
+
+    if (serverRes) {
+      setMediaLibrary(serverRes.media);
+      writeStoreConfigCache({ media: serverRes.media, mediaCleared: false });
+      showToast('Image uploaded to storefront library');
+      return;
+    }
+
+    const fallbackAsset: MediaAsset = {
+      id: sanitizeFirestoreId(`img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, 'img'),
+      label: (asset.label.trim() || 'Uploaded Image').slice(0, 120),
+      url: safeUrl,
+      category: asset.category || 'Banners',
+      createdAtMs: Date.now(),
+    };
+    setMediaLibrary((prev) => {
+      const next = [fallbackAsset, ...prev.filter((m) => m.id !== fallbackAsset.id)];
+      writeStoreConfigCache({ media: next, mediaCleared: false });
+      return next;
+    });
+    showToast('Image added to library (saved on this browser)');
+  };
+
+  const handleDeleteMediaAsset = async (id: string) => {
+    const safeId = sanitizeFirestoreId(id, 'img');
+    const next = mediaLibrary.filter((m) => m.id !== id && m.id !== safeId);
+    if (next.length === 0) {
+      await handleClearMediaLibrary();
+      return;
+    }
+    await syncMedia(next, 'Image deleted from library');
+  };
+
+  const handleSaveSettings = async (next: StoreSettings) => {
+    const token = await getAdminIdToken();
+    const saved = await saveServerStoreConfig({ settings: next }, token);
+    const finalSettings = saved?.settings ? { ...DEFAULT_SETTINGS, ...saved.settings } : next;
+    setStoreSettings(finalSettings);
+    writeStoreConfigCache({ settings: finalSettings });
+    showToast(saved ? 'Store settings saved' : 'Store settings saved on this browser');
+  };
+
+  // --- Client Seller Listing Moderation (Firestore records, images uploaded to our server!) ---
 
   const handleUpdateSellerStatus = async (
     listingId: string,
@@ -678,7 +591,13 @@ export default function AdminApp() {
     if (!user) return;
     const path = `sellerListings/${listingId}`;
     try {
-      const safeImage = image ? await recompressDataUrl(image, 1080, 0.78, 820000) : '';
+      let safeImage = '';
+      if (image) {
+        const compressed = await recompressDataUrl(image, 1080, 0.8, 820000);
+        const token = await getAdminIdToken();
+        const uploadedUrl = await uploadImageToServer(compressed, listingId, token);
+        safeImage = uploadedUrl || compressed;
+      }
       await updateDoc(doc(db, 'sellerListings', listingId), {
         image: safeImage,
         updatedAt: serverTimestamp(),
@@ -686,259 +605,6 @@ export default function AdminApp() {
       showToast(safeImage ? 'Seller listing image updated' : 'Seller listing image removed');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, path);
-    }
-  };
-
-  const syncBannersToFirestore = async (next: HeroSlide[], successMsg: string) => {
-    if (!user) return;
-    const updatedBy = user.email || ADMIN_EMAIL;
-    const prepared = await Promise.all(
-      next.map(async (slide, idx) => {
-        const safeImg = slide.image
-          ? await recompressDataUrl(slide.image, 1280, 0.8, 860000)
-          : '';
-        const cleanSlide = { ...slide, image: safeImg };
-        const built = buildBannerPayload(cleanSlide, idx, updatedBy);
-        return { slide: { ...cleanSlide, id: built.safeId }, ...built };
-      }),
-    );
-
-    const existingMap = storeBannerDocsRef.current;
-    const nextIds = new Set(prepared.map((b) => b.safeId));
-    const toWrite = prepared.filter((b) => existingMap.get(b.safeId) !== b.fingerprint);
-    const toDelete = Array.from(existingMap.keys()).filter((id) => !nextIds.has(id));
-
-    try {
-      await runInChunks(toWrite, 5, async (entry) => {
-        await setDoc(doc(db, 'storeBanners', entry.safeId), entry.docData);
-      });
-      await runInChunks(toDelete, 10, async (id) => {
-        await deleteDoc(doc(db, 'storeBanners', id));
-      });
-      await clearLegacyConfigMarker('banners', updatedBy);
-
-      const nextMap = new Map<string, string>();
-      prepared.forEach((b) => nextMap.set(b.safeId, b.fingerprint));
-      storeBannerDocsRef.current = nextMap;
-
-      const cleanList = prepared.map((b) => b.slide);
-      setBannerSlides(cleanList);
-      writeStoreConfigCache({ banners: cleanList });
-      showToast(successMsg);
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'storeBanners');
-    }
-  };
-
-  const handleSaveSlides = async (next: HeroSlide[]) => {
-    await syncBannersToFirestore(next, 'Hero banners published');
-  };
-
-  const handleResetSlides = async () => {
-    await syncBannersToFirestore(HERO_SLIDES, 'Default banners restored');
-  };
-
-  const handleSaveVouchers = async (next: PromoVoucher[]) => {
-    if (!user) return;
-    const path = 'storeConfig/vouchers';
-    const sanitized = stripUndefined(next);
-    try {
-      await setDoc(doc(db, 'storeConfig', 'vouchers'), {
-        id: 'vouchers',
-        items: sanitized,
-        updatedBy: (user.email || ADMIN_EMAIL).slice(0, 160),
-        updatedAt: serverTimestamp(),
-      });
-      setVouchers(next);
-      writeStoreConfigCache({ vouchers: next });
-      showToast('Vouchers updated');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, path);
-    }
-  };
-
-  const syncMediaToFirestore = async (next: MediaAsset[], successMsg: string) => {
-    const updatedBy = user?.email || ADMIN_EMAIL;
-    const prepared = await Promise.all(
-      next.map(async (asset) => {
-        const safeUrl = await recompressDataUrl(asset.url, 1080, 0.8, 860000);
-        const cleanAsset = { ...asset, url: safeUrl };
-        const built = buildMediaPayload(cleanAsset, updatedBy);
-        return { asset: { ...cleanAsset, id: built.safeId }, ...built };
-      }),
-    );
-
-    const cleanList = prepared.map((m) => m.asset);
-    const applyLocal = (msg: string) => {
-      setMediaLibrary(cleanList);
-      writeStoreConfigCache({ media: cleanList, mediaCleared: cleanList.length === 0 });
-      showToast(msg);
-    };
-
-    if (!user || isFirestoreQuotaExceeded()) {
-      applyLocal(user ? `${successMsg} (saved locally)` : successMsg);
-      return;
-    }
-
-    const existingMap = storeMediaDocsRef.current;
-    const nextIds = new Set(prepared.map((m) => m.safeId));
-    const toWrite = prepared.filter((m) => existingMap.get(m.safeId) !== m.fingerprint);
-    const toDelete = Array.from(existingMap.keys()).filter((id) => !nextIds.has(id));
-
-    try {
-      await runInChunks(toWrite, 5, async (entry) => {
-        await setDoc(doc(db, 'storeMedia', entry.safeId), entry.docData);
-      });
-      await runInChunks(toDelete, 10, async (id) => {
-        await deleteDoc(doc(db, 'storeMedia', id));
-      });
-      if (legacyNeedsMarkerRef.current.media) {
-        await clearLegacyConfigMarker('media', updatedBy);
-      }
-
-      const nextMap = new Map<string, string>();
-      prepared.forEach((m) => nextMap.set(m.safeId, m.fingerprint));
-      storeMediaDocsRef.current = nextMap;
-
-      applyLocal(successMsg);
-    } catch (err) {
-      if (isFirestoreQuotaOrUnavailableError(err)) {
-        noteFirestoreError(err, OperationType.WRITE, 'storeMedia');
-        applyLocal(`${successMsg} (saved locally — cloud sync paused)`);
-        return;
-      }
-      handleFirestoreError(err, OperationType.WRITE, 'storeMedia');
-    }
-  };
-
-  const handleSaveMediaLibrary = async (next: MediaAsset[]) => {
-    await syncMediaToFirestore(next, 'Image library updated');
-  };
-
-  const handleResetMediaLibrary = async () => {
-    await syncMediaToFirestore(DEFAULT_MEDIA_LIBRARY, 'Default images restored');
-  };
-
-  const handleClearMediaLibrary = async () => {
-    const updatedBy = user?.email || ADMIN_EMAIL;
-    const idsToDelete = Array.from(
-      new Set([...storeMediaDocsRef.current.keys(), ...mediaLibrary.map((m) => sanitizeFirestoreId(m.id, 'img'))]),
-    );
-
-    const applyCleared = (msg: string) => {
-      storeMediaDocsRef.current.clear();
-      setMediaLibrary([]);
-      writeStoreConfigCache({ media: [], mediaCleared: true });
-      showToast(msg);
-    };
-
-    if (!user || isFirestoreQuotaExceeded()) {
-      applyCleared(user ? 'All images deleted locally (cloud sync paused)' : 'Image library cleared');
-      return;
-    }
-
-    try {
-      await runInChunks(idsToDelete, 10, async (id) => {
-        await deleteDoc(doc(db, 'storeMedia', id));
-      });
-      if (legacyNeedsMarkerRef.current.media) {
-        await clearLegacyConfigMarker('media', updatedBy);
-      }
-      applyCleared('All storefront images deleted — ready to upload yours');
-    } catch (err) {
-      if (isFirestoreQuotaOrUnavailableError(err)) {
-        noteFirestoreError(err, OperationType.DELETE, 'storeMedia');
-        applyCleared('All images deleted locally (cloud sync paused)');
-        return;
-      }
-      handleFirestoreError(err, OperationType.DELETE, 'storeMedia');
-    }
-  };
-
-  const handleAddMediaAsset = async (asset: Omit<MediaAsset, 'id' | 'createdAtMs'>) => {
-    const cleanUrl = asset.url.trim();
-    if (!cleanUrl) return;
-    if (mediaLibrary.some((m) => m.url === cleanUrl)) return;
-
-    const safeUrl = await recompressDataUrl(cleanUrl, 1080, 0.8, 860000);
-    const nextAsset: MediaAsset = {
-      id: sanitizeFirestoreId(`img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, 'img'),
-      label: (asset.label.trim() || 'Uploaded Image').slice(0, 120),
-      url: safeUrl,
-      category: asset.category || 'Banners',
-      createdAtMs: Date.now(),
-    };
-
-    const applyLocalAdd = (msg: string) => {
-      setMediaLibrary((prev) => {
-        const next = [nextAsset, ...prev.filter((m) => m.id !== nextAsset.id)];
-        writeStoreConfigCache({ media: next, mediaCleared: false });
-        return next;
-      });
-      showToast(msg);
-    };
-
-    if (!user || isFirestoreQuotaExceeded()) {
-      applyLocalAdd(user ? 'Image added locally (cloud sync paused)' : 'Image added to library');
-      return;
-    }
-
-    const updatedBy = user.email || ADMIN_EMAIL;
-    const { safeId, fingerprint, docData } = buildMediaPayload(nextAsset, updatedBy);
-    try {
-      await setDoc(doc(db, 'storeMedia', safeId), docData);
-      if (legacyNeedsMarkerRef.current.media) {
-        await clearLegacyConfigMarker('media', updatedBy);
-      }
-      storeMediaDocsRef.current.set(safeId, fingerprint);
-      applyLocalAdd('Image added to library');
-    } catch (err) {
-      if (isFirestoreQuotaOrUnavailableError(err)) {
-        noteFirestoreError(err, OperationType.WRITE, `storeMedia/${safeId}`);
-        applyLocalAdd('Image added locally (cloud sync paused)');
-        return;
-      }
-      handleFirestoreError(err, OperationType.WRITE, `storeMedia/${safeId}`);
-    }
-  };
-
-  const handleDeleteMediaAsset = async (id: string) => {
-    const safeId = sanitizeFirestoreId(id, 'img');
-    const applyLocalDelete = (msg: string) => {
-      storeMediaDocsRef.current.delete(id);
-      storeMediaDocsRef.current.delete(safeId);
-      setMediaLibrary((prev) => {
-        const next = prev.filter((m) => m.id !== id && m.id !== safeId);
-        writeStoreConfigCache({ media: next, mediaCleared: next.length === 0 });
-        return next;
-      });
-      showToast(msg);
-    };
-
-    if (!user || isFirestoreQuotaExceeded()) {
-      applyLocalDelete(user ? 'Image deleted locally (cloud sync paused)' : 'Image deleted from library');
-      return;
-    }
-
-    try {
-      if (storeMediaDocsRef.current.has(safeId)) {
-        await deleteDoc(doc(db, 'storeMedia', safeId));
-      } else if (storeMediaDocsRef.current.has(id)) {
-        await deleteDoc(doc(db, 'storeMedia', id));
-      } else {
-        await deleteDoc(doc(db, 'storeMedia', safeId));
-      }
-      if (legacyNeedsMarkerRef.current.media) {
-        await clearLegacyConfigMarker('media', user.email || ADMIN_EMAIL);
-      }
-      applyLocalDelete('Image deleted from library');
-    } catch (err) {
-      if (isFirestoreQuotaOrUnavailableError(err)) {
-        noteFirestoreError(err, OperationType.DELETE, `storeMedia/${safeId}`);
-        applyLocalDelete('Image deleted locally (cloud sync paused)');
-        return;
-      }
-      handleFirestoreError(err, OperationType.DELETE, `storeMedia/${safeId}`);
     }
   };
 
@@ -951,24 +617,6 @@ export default function AdminApp() {
       showToast('Review deleted');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
-    }
-  };
-
-  const handleSaveSettings = async (next: StoreSettings) => {
-    if (!user) return;
-    setStoreSettings(next);
-    const path = 'storeConfig/settings';
-    try {
-      await setDoc(doc(db, 'storeConfig', 'settings'), {
-        id: 'settings',
-        settings: stripUndefined(next),
-        updatedBy: (user.email || ADMIN_EMAIL).slice(0, 160),
-        updatedAt: serverTimestamp(),
-      });
-      writeStoreConfigCache({ settings: next });
-      showToast('Store settings saved');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, path);
     }
   };
 

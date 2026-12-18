@@ -52,14 +52,14 @@ import {
   signOutUser,
   testConnection,
 } from './lib/firebase';
+import { readLocalStoreConfig, subscribeStoreConfigUpdates } from './lib/localStoreDb';
+import { fetchServerStoreConfig } from './lib/mediaApi';
 import {
   DEFAULT_SETTINGS,
   parseSellerListingDoc,
-  parseStoreBannerDoc,
-  parseStoreMediaDoc,
-  parseStoreProductDoc,
   readStoreConfigCache,
   sellerListingToProduct,
+  StoreConfigCache,
   stripUndefined,
   toMillis,
   writeStoreConfigCache,
@@ -85,18 +85,22 @@ export default function App() {
   const [initialCache] = useState(() => readStoreConfigCache());
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const hasCachedProducts = Boolean(initialCache?.products && initialCache.products.length > 0);
-  const hasCachedBanners = Boolean(initialCache?.banners && initialCache.banners.length > 0);
+  const hasCachedProducts = Boolean(
+    initialCache?.productsCleared || (initialCache?.products && initialCache.products.length > 0),
+  );
+  const hasCachedBanners = Boolean(
+    initialCache?.bannersCleared || (initialCache?.banners && initialCache.banners.length > 0),
+  );
   const [configLoaded, setConfigLoaded] = useState<boolean>(
     () => hasCachedProducts && hasCachedBanners,
   );
 
-  // Storefront Config synced live from Firestore /storeConfig (never flashes empty when offline or quota-limited)
+  // Storefront Config synced live from Firestore / IndexedDB (never resurrects deleted banners/products/images)
   const [products, setProducts] = useState<Product[]>(() =>
-    hasCachedProducts ? initialCache!.products! : [],
+    initialCache?.productsCleared ? [] : (hasCachedProducts ? initialCache!.products! : []),
   );
   const [bannerSlides, setBannerSlides] = useState<HeroSlide[]>(() =>
-    hasCachedBanners ? initialCache!.banners! : [],
+    initialCache?.bannersCleared ? [] : (hasCachedBanners ? initialCache!.banners! : []),
   );
   const [vouchers, setVouchers] = useState<PromoVoucher[]>(() =>
     (initialCache?.vouchers && initialCache.vouchers.length > 0 ? initialCache.vouchers : VOUCHERS).filter(
@@ -214,210 +218,126 @@ export default function App() {
     };
   }, []);
 
-  // Load Storefront catalog, banners, vouchers, and settings via direct getDocs (avoids Watch stream congestion)
+  // Load Storefront catalog, banners, image library, vouchers, and settings from our own server API + IndexedDB + live Admin tab sync (zero Firebase Firestore!)
   useEffect(() => {
     let active = true;
-    let lastFetchMs = initialCache?.updatedAtMs || 0;
-    const FRESH_CACHE_MS = 5 * 60 * 1000;
-    const VISIBILITY_REFRESH_MS = 10 * 60 * 1000;
 
-    const applyFallbackCatalog = () => {
-      const fallbackBanners =
-        initialCache?.banners && initialCache.banners.length > 0
-          ? initialCache.banners
-          : HERO_SLIDES;
-      const fallbackProducts =
-        initialCache?.products && initialCache.products.length > 0
-          ? initialCache.products
-          : PRODUCTS;
-      setBannerSlides((prev) => (prev.length > 0 ? prev : fallbackBanners));
-      setProducts((prev) => (prev.length > 0 ? prev : fallbackProducts));
-      setConfigLoaded(true);
+    const applyConfigPatch = (patch: Partial<StoreConfigCache>) => {
+      if (!patch || typeof patch !== 'object') return;
+      if (patch.bannersCleared) {
+        setBannerSlides([]);
+      } else if (Array.isArray(patch.banners)) {
+        setBannerSlides(patch.banners);
+      }
+      if (patch.productsCleared) {
+        setProducts([]);
+      } else if (Array.isArray(patch.products)) {
+        setProducts(patch.products);
+      }
+      if (patch.mediaCleared) {
+        setMediaLibrary([]);
+      } else if (Array.isArray(patch.media)) {
+        setMediaLibrary(patch.media);
+      }
+      if (Array.isArray(patch.vouchers)) {
+        setVouchers(patch.vouchers.filter((v) => v.discountType === 'percent'));
+      }
+      if (patch.settings) {
+        setStoreSettings({ ...DEFAULT_SETTINGS, ...patch.settings });
+      }
+      if (
+        patch.banners !== undefined ||
+        patch.bannersCleared ||
+        patch.products !== undefined ||
+        patch.productsCleared
+      ) {
+        setConfigLoaded(true);
+      }
     };
 
-    const loadStorefront = async () => {
-      if (isFirestoreQuotaExceeded()) {
-        applyFallbackCatalog();
-        return;
-      }
-      lastFetchMs = Date.now();
-      const [configRes, productsRes, bannersRes] = await Promise.allSettled([
-        getDocs(query(collection(db, 'storeConfig'), limit(10))),
-        getDocs(query(collection(db, 'storeProducts'), limit(200))),
-        getDocs(query(collection(db, 'storeBanners'), limit(30))),
-      ]);
+    const unsubLocalSync = subscribeStoreConfigUpdates((patch) => {
+      if (!active) return;
+      applyConfigPatch(patch);
+    });
 
+    const loadStorefront = async () => {
+      const [idbCache, serverState] = await Promise.all([
+        readLocalStoreConfig(),
+        fetchServerStoreConfig(),
+      ]);
       if (!active) return;
 
-      let legacyProducts: Product[] | undefined;
-      let legacyBanners: HeroSlide[] | undefined;
-      let legacyMedia: MediaAsset[] | undefined;
-      let nextVouchers: PromoVoucher[] | undefined;
-      let nextSettings: StoreSettings | undefined;
-      let configLoadedFromServer = false;
-      let anyFailed = false;
+      const localMerged = { ...(initialCache || {}), ...(idbCache || {}) };
+      const hasServer = Boolean(
+        serverState &&
+          (serverState.banners !== undefined ||
+            serverState.bannersCleared ||
+            serverState.products !== undefined ||
+            serverState.productsCleared ||
+            serverState.media !== undefined ||
+            serverState.mediaCleared ||
+            serverState.vouchers !== undefined ||
+            serverState.settings !== undefined),
+      );
+      const source = hasServer ? { ...localMerged, ...serverState } : localMerged;
 
-      if (configRes.status === 'fulfilled') {
-        const snap = configRes.value;
-        configLoadedFromServer = !snap.metadata.fromCache;
-        const docMap = new Map<string, Record<string, unknown>>();
-        snap.docs.forEach((d) => docMap.set(d.id, d.data() as Record<string, unknown>));
+      const nextBanners = source.bannersCleared
+        ? []
+        : Array.isArray(source.banners) && source.banners.length > 0
+          ? source.banners
+          : HERO_SLIDES;
 
-        const bannersData = docMap.get('banners');
-        legacyBanners =
-          bannersData && Array.isArray(bannersData.items)
-            ? (bannersData.items as HeroSlide[])
-            : undefined;
+      const nextProducts = source.productsCleared
+        ? []
+        : Array.isArray(source.products) && source.products.length > 0
+          ? source.products
+          : PRODUCTS;
 
-        const productsData = docMap.get('products');
-        legacyProducts =
-          productsData && Array.isArray(productsData.items)
-            ? (productsData.items as Product[])
-            : undefined;
-
-        const mediaData = docMap.get('media');
-        legacyMedia =
-          mediaData && Array.isArray(mediaData.items)
-            ? (mediaData.items as MediaAsset[])
-            : undefined;
-
-        const vouchersData = docMap.get('vouchers');
-        nextVouchers =
-          vouchersData && Array.isArray(vouchersData.items)
-            ? (vouchersData.items as PromoVoucher[]).filter((v) => v.discountType === 'percent')
-            : configLoadedFromServer
-              ? VOUCHERS
-              : undefined;
-
-        const settingsData = docMap.get('settings');
-        nextSettings =
-          settingsData && settingsData.settings && typeof settingsData.settings === 'object'
-            ? { ...DEFAULT_SETTINGS, ...(settingsData.settings as Partial<StoreSettings>) }
-            : undefined;
-      } else {
-        anyFailed = true;
-        noteFirestoreError(configRes.reason, OperationType.LIST, 'storeConfig');
-      }
-
-      const collectionProducts: Product[] =
-        productsRes.status === 'fulfilled'
-          ? productsRes.value.docs
-              .map((d) => parseStoreProductDoc(d.id, d.data() as Record<string, unknown>))
-              .sort((a, b) => a.sortOrder - b.sortOrder)
-              .map(({ sortOrder: _sort, ...rest }) => rest)
-          : [];
-      if (productsRes.status === 'rejected') {
-        anyFailed = true;
-        noteFirestoreError(productsRes.reason, OperationType.LIST, 'storeProducts');
-      }
-
-      const collectionBanners: HeroSlide[] =
-        bannersRes.status === 'fulfilled'
-          ? bannersRes.value.docs
-              .map((d) => parseStoreBannerDoc(d.id, d.data() as Record<string, unknown>))
-              .sort((a, b) => a.sortOrder - b.sortOrder)
-              .map(({ sortOrder: _sort, ...rest }) => rest)
-          : [];
-      if (bannersRes.status === 'rejected') {
-        anyFailed = true;
-        noteFirestoreError(bannersRes.reason, OperationType.LIST, 'storeBanners');
-      }
-
-      const nextBanners =
-        collectionBanners.length > 0
-          ? collectionBanners
-          : legacyBanners && legacyBanners.length > 0
-            ? legacyBanners
-            : initialCache?.banners && initialCache.banners.length > 0
-              ? initialCache.banners
-              : HERO_SLIDES;
-
-      const nextProducts =
-        collectionProducts.length > 0
-          ? collectionProducts
-          : legacyProducts && legacyProducts.length > 0
-            ? legacyProducts
-            : initialCache?.products && initialCache.products.length > 0
-              ? initialCache.products
-              : PRODUCTS;
+      const nextMedia = source.mediaCleared
+        ? []
+        : Array.isArray(source.media) && source.media.length > 0
+          ? source.media
+          : DEFAULT_MEDIA_LIBRARY;
 
       setBannerSlides(nextBanners);
       setProducts(nextProducts);
-      if (legacyMedia && legacyMedia.length > 0) {
-        const fallbackMedia = legacyMedia;
-        setMediaLibrary((prev) => (prev.length === 0 ? fallbackMedia : prev));
-      }
-      if (nextVouchers) setVouchers(nextVouchers);
-      if (nextSettings) setStoreSettings(nextSettings);
+      setMediaLibrary(nextMedia);
 
-      if (!anyFailed && (configLoadedFromServer || collectionProducts.length > 0 || collectionBanners.length > 0)) {
+      if (Array.isArray(source.vouchers) && source.vouchers.length > 0) {
+        setVouchers(source.vouchers.filter((v) => v.discountType === 'percent'));
+      }
+      if (source.settings) {
+        setStoreSettings({ ...DEFAULT_SETTINGS, ...source.settings });
+      }
+
+      if (hasServer && serverState) {
         writeStoreConfigCache({
-          banners: nextBanners,
-          products: nextProducts,
-          ...(nextVouchers ? { vouchers: nextVouchers } : {}),
-          ...(nextSettings ? { settings: nextSettings } : {}),
+          ...(serverState.banners !== undefined ? { banners: nextBanners, bannersCleared: Boolean(serverState.bannersCleared) } : {}),
+          ...(serverState.products !== undefined ? { products: nextProducts, productsCleared: Boolean(serverState.productsCleared) } : {}),
+          ...(serverState.media !== undefined ? { media: nextMedia, mediaCleared: Boolean(serverState.mediaCleared) } : {}),
+          ...(Array.isArray(serverState.vouchers) ? { vouchers: serverState.vouchers.filter((v) => v.discountType === 'percent') } : {}),
+          ...(serverState.settings ? { settings: { ...DEFAULT_SETTINGS, ...serverState.settings } } : {}),
         });
       }
+
       setConfigLoaded(true);
     };
 
-    const cacheIsFresh =
-      hasCachedProducts &&
-      hasCachedBanners &&
-      initialCache?.updatedAtMs !== undefined &&
-      Date.now() - initialCache.updatedAtMs < FRESH_CACHE_MS;
-
-    if (!cacheIsFresh) {
-      loadStorefront().catch(() => applyFallbackCatalog());
-    }
+    void loadStorefront();
 
     const handleVisibility = () => {
-      if (
-        document.visibilityState === 'visible' &&
-        !isFirestoreQuotaExceeded() &&
-        Date.now() - lastFetchMs > VISIBILITY_REFRESH_MS
-      ) {
-        loadStorefront().catch(() => applyFallbackCatalog());
+      if (document.visibilityState === 'visible') {
+        void loadStorefront();
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       active = false;
+      unsubLocalSync();
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [hasCachedBanners, hasCachedProducts, initialCache]);
-
-  // Lazy-load media library only when Seller Center opens
-  useEffect(() => {
-    if (!sellerCenterOpen || mediaLibrary.length > 0 || initialCache?.mediaCleared) return;
-    if (isFirestoreQuotaExceeded()) {
-      setMediaLibrary(initialCache?.mediaCleared ? [] : DEFAULT_MEDIA_LIBRARY);
-      return;
-    }
-    let active = true;
-    getDocs(query(collection(db, 'storeMedia'), limit(200)))
-      .then((snap) => {
-        if (!active) return;
-        const collectionMedia = snap.docs
-          .map((d) => parseStoreMediaDoc(d.id, d.data() as Record<string, unknown>))
-          .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
-        if (collectionMedia.length > 0) {
-          setMediaLibrary(collectionMedia);
-          writeStoreConfigCache({ media: collectionMedia, mediaCleared: false });
-        } else {
-          setMediaLibrary([]);
-          writeStoreConfigCache({ media: [], mediaCleared: true });
-        }
-      })
-      .catch((err) => {
-        setMediaLibrary(initialCache?.mediaCleared ? [] : DEFAULT_MEDIA_LIBRARY);
-        noteFirestoreError(err, OperationType.LIST, 'storeMedia');
-      });
-    return () => {
-      active = false;
-    };
-  }, [sellerCenterOpen, mediaLibrary.length, initialCache?.mediaCleared]);
+  }, [initialCache]);
 
   // Live subscription to Approved Public Client Seller Listings
   useEffect(() => {
