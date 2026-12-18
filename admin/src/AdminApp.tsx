@@ -28,6 +28,7 @@ import {
   db,
   handleFirestoreError,
   isFirestoreQuotaExceeded,
+  isFirestoreQuotaOrUnavailableError,
   noteFirestoreError,
   OperationType,
   signInWithGoogle,
@@ -186,7 +187,9 @@ export default function AdminApp() {
       (v) => v.discountType === 'percent',
     ),
   );
-  const [mediaLibrary, setMediaLibrary] = useState<MediaAsset[]>(() => initialCache?.media ?? []);
+  const [mediaLibrary, setMediaLibrary] = useState<MediaAsset[]>(() =>
+    initialCache?.mediaCleared ? [] : (initialCache?.media ?? []),
+  );
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(
     () => initialCache?.settings ?? DEFAULT_SETTINGS,
   );
@@ -244,13 +247,14 @@ export default function AdminApp() {
             ? initialCache.products
             : PRODUCTS,
       );
-      setMediaLibrary((prev) =>
-        prev.length > 0
-          ? prev
-          : initialCache?.media && initialCache.media.length > 0
-            ? initialCache.media
-            : DEFAULT_MEDIA_LIBRARY,
-      );
+      setMediaLibrary((prev) => {
+        if (initialCache?.mediaCleared) return [];
+        if (prev.length > 0) return prev;
+        if (Array.isArray(initialCache?.media) && initialCache!.media.length > 0) {
+          return initialCache!.media;
+        }
+        return DEFAULT_MEDIA_LIBRARY;
+      });
       setConfigLoaded(true);
     };
 
@@ -397,9 +401,11 @@ export default function AdminApp() {
           ? collectionMedia
           : legacyMedia && legacyMedia.length > 0
             ? legacyMedia
-            : initialCache?.media && initialCache.media.length > 0
-              ? initialCache.media
-              : DEFAULT_MEDIA_LIBRARY;
+            : initialCache?.mediaCleared || (legacyServerChecked && !anyFailed && mediaRes.status === 'fulfilled')
+              ? []
+              : initialCache?.media && initialCache.media.length > 0
+                ? initialCache.media
+                : DEFAULT_MEDIA_LIBRARY;
 
       setBannerSlides(nextBanners);
       setProducts(nextProducts);
@@ -412,6 +418,7 @@ export default function AdminApp() {
           banners: nextBanners,
           products: nextProducts,
           media: nextMedia,
+          mediaCleared: nextMedia.length === 0,
           ...(nextVouchers ? { vouchers: nextVouchers } : {}),
           ...(nextSettings ? { settings: nextSettings } : {}),
         });
@@ -751,8 +758,7 @@ export default function AdminApp() {
   };
 
   const syncMediaToFirestore = async (next: MediaAsset[], successMsg: string) => {
-    if (!user) return;
-    const updatedBy = user.email || ADMIN_EMAIL;
+    const updatedBy = user?.email || ADMIN_EMAIL;
     const prepared = await Promise.all(
       next.map(async (asset) => {
         const safeUrl = await recompressDataUrl(asset.url, 1080, 0.8, 860000);
@@ -761,6 +767,18 @@ export default function AdminApp() {
         return { asset: { ...cleanAsset, id: built.safeId }, ...built };
       }),
     );
+
+    const cleanList = prepared.map((m) => m.asset);
+    const applyLocal = (msg: string) => {
+      setMediaLibrary(cleanList);
+      writeStoreConfigCache({ media: cleanList, mediaCleared: cleanList.length === 0 });
+      showToast(msg);
+    };
+
+    if (!user || isFirestoreQuotaExceeded()) {
+      applyLocal(user ? `${successMsg} (saved locally)` : successMsg);
+      return;
+    }
 
     const existingMap = storeMediaDocsRef.current;
     const nextIds = new Set(prepared.map((m) => m.safeId));
@@ -774,17 +792,21 @@ export default function AdminApp() {
       await runInChunks(toDelete, 10, async (id) => {
         await deleteDoc(doc(db, 'storeMedia', id));
       });
-      await clearLegacyConfigMarker('media', updatedBy);
+      if (legacyNeedsMarkerRef.current.media) {
+        await clearLegacyConfigMarker('media', updatedBy);
+      }
 
       const nextMap = new Map<string, string>();
       prepared.forEach((m) => nextMap.set(m.safeId, m.fingerprint));
       storeMediaDocsRef.current = nextMap;
 
-      const cleanList = prepared.map((m) => m.asset);
-      setMediaLibrary(cleanList);
-      writeStoreConfigCache({ media: cleanList });
-      showToast(successMsg);
+      applyLocal(successMsg);
     } catch (err) {
+      if (isFirestoreQuotaOrUnavailableError(err)) {
+        noteFirestoreError(err, OperationType.WRITE, 'storeMedia');
+        applyLocal(`${successMsg} (saved locally — cloud sync paused)`);
+        return;
+      }
       handleFirestoreError(err, OperationType.WRITE, 'storeMedia');
     }
   };
@@ -797,8 +819,43 @@ export default function AdminApp() {
     await syncMediaToFirestore(DEFAULT_MEDIA_LIBRARY, 'Default images restored');
   };
 
+  const handleClearMediaLibrary = async () => {
+    const updatedBy = user?.email || ADMIN_EMAIL;
+    const idsToDelete = Array.from(
+      new Set([...storeMediaDocsRef.current.keys(), ...mediaLibrary.map((m) => sanitizeFirestoreId(m.id, 'img'))]),
+    );
+
+    const applyCleared = (msg: string) => {
+      storeMediaDocsRef.current.clear();
+      setMediaLibrary([]);
+      writeStoreConfigCache({ media: [], mediaCleared: true });
+      showToast(msg);
+    };
+
+    if (!user || isFirestoreQuotaExceeded()) {
+      applyCleared(user ? 'All images deleted locally (cloud sync paused)' : 'Image library cleared');
+      return;
+    }
+
+    try {
+      await runInChunks(idsToDelete, 10, async (id) => {
+        await deleteDoc(doc(db, 'storeMedia', id));
+      });
+      if (legacyNeedsMarkerRef.current.media) {
+        await clearLegacyConfigMarker('media', updatedBy);
+      }
+      applyCleared('All storefront images deleted — ready to upload yours');
+    } catch (err) {
+      if (isFirestoreQuotaOrUnavailableError(err)) {
+        noteFirestoreError(err, OperationType.DELETE, 'storeMedia');
+        applyCleared('All images deleted locally (cloud sync paused)');
+        return;
+      }
+      handleFirestoreError(err, OperationType.DELETE, 'storeMedia');
+    }
+  };
+
   const handleAddMediaAsset = async (asset: Omit<MediaAsset, 'id' | 'createdAtMs'>) => {
-    if (!user) return;
     const cleanUrl = asset.url.trim();
     if (!cleanUrl) return;
     if (mediaLibrary.some((m) => m.url === cleanUrl)) return;
@@ -812,8 +869,17 @@ export default function AdminApp() {
       createdAtMs: Date.now(),
     };
 
-    if (legacyNeedsMarkerRef.current.media || storeMediaDocsRef.current.size === 0) {
-      await syncMediaToFirestore([nextAsset, ...mediaLibrary], 'Image added to library');
+    const applyLocalAdd = (msg: string) => {
+      setMediaLibrary((prev) => {
+        const next = [nextAsset, ...prev.filter((m) => m.id !== nextAsset.id)];
+        writeStoreConfigCache({ media: next, mediaCleared: false });
+        return next;
+      });
+      showToast(msg);
+    };
+
+    if (!user || isFirestoreQuotaExceeded()) {
+      applyLocalAdd(user ? 'Image added locally (cloud sync paused)' : 'Image added to library');
       return;
     }
 
@@ -821,38 +887,58 @@ export default function AdminApp() {
     const { safeId, fingerprint, docData } = buildMediaPayload(nextAsset, updatedBy);
     try {
       await setDoc(doc(db, 'storeMedia', safeId), docData);
+      if (legacyNeedsMarkerRef.current.media) {
+        await clearLegacyConfigMarker('media', updatedBy);
+      }
       storeMediaDocsRef.current.set(safeId, fingerprint);
-      setMediaLibrary((prev) => {
-        const next = [nextAsset, ...prev.filter((m) => m.id !== nextAsset.id)];
-        writeStoreConfigCache({ media: next });
-        return next;
-      });
-      showToast('Image added to library');
+      applyLocalAdd('Image added to library');
     } catch (err) {
+      if (isFirestoreQuotaOrUnavailableError(err)) {
+        noteFirestoreError(err, OperationType.WRITE, `storeMedia/${safeId}`);
+        applyLocalAdd('Image added locally (cloud sync paused)');
+        return;
+      }
       handleFirestoreError(err, OperationType.WRITE, `storeMedia/${safeId}`);
     }
   };
 
   const handleDeleteMediaAsset = async (id: string) => {
-    if (!user) return;
-    if (legacyNeedsMarkerRef.current.media || !storeMediaDocsRef.current.has(id)) {
-      await syncMediaToFirestore(
-        mediaLibrary.filter((m) => m.id !== id),
-        'Image deleted from library',
-      );
-      return;
-    }
-    try {
-      await deleteDoc(doc(db, 'storeMedia', id));
+    const safeId = sanitizeFirestoreId(id, 'img');
+    const applyLocalDelete = (msg: string) => {
       storeMediaDocsRef.current.delete(id);
+      storeMediaDocsRef.current.delete(safeId);
       setMediaLibrary((prev) => {
-        const next = prev.filter((m) => m.id !== id);
-        writeStoreConfigCache({ media: next });
+        const next = prev.filter((m) => m.id !== id && m.id !== safeId);
+        writeStoreConfigCache({ media: next, mediaCleared: next.length === 0 });
         return next;
       });
-      showToast('Image deleted from library');
+      showToast(msg);
+    };
+
+    if (!user || isFirestoreQuotaExceeded()) {
+      applyLocalDelete(user ? 'Image deleted locally (cloud sync paused)' : 'Image deleted from library');
+      return;
+    }
+
+    try {
+      if (storeMediaDocsRef.current.has(safeId)) {
+        await deleteDoc(doc(db, 'storeMedia', safeId));
+      } else if (storeMediaDocsRef.current.has(id)) {
+        await deleteDoc(doc(db, 'storeMedia', id));
+      } else {
+        await deleteDoc(doc(db, 'storeMedia', safeId));
+      }
+      if (legacyNeedsMarkerRef.current.media) {
+        await clearLegacyConfigMarker('media', user.email || ADMIN_EMAIL);
+      }
+      applyLocalDelete('Image deleted from library');
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `storeMedia/${id}`);
+      if (isFirestoreQuotaOrUnavailableError(err)) {
+        noteFirestoreError(err, OperationType.DELETE, `storeMedia/${safeId}`);
+        applyLocalDelete('Image deleted locally (cloud sync paused)');
+        return;
+      }
+      handleFirestoreError(err, OperationType.DELETE, `storeMedia/${safeId}`);
     }
   };
 
@@ -934,6 +1020,7 @@ export default function AdminApp() {
         onSaveVouchers={handleSaveVouchers}
         onSaveMediaLibrary={handleSaveMediaLibrary}
         onResetMediaLibrary={handleResetMediaLibrary}
+        onClearMediaLibrary={handleClearMediaLibrary}
         onAddMediaAsset={handleAddMediaAsset}
         onDeleteMediaAsset={handleDeleteMediaAsset}
         onDeleteReview={handleDeleteReview}

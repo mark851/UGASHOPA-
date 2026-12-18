@@ -26,6 +26,7 @@ export interface StoreConfigCache {
   products?: Product[];
   vouchers?: PromoVoucher[];
   media?: MediaAsset[];
+  mediaCleared?: boolean;
   settings?: StoreSettings;
   updatedAtMs?: number;
 }

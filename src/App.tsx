@@ -103,7 +103,9 @@ export default function App() {
       (v) => v.discountType === 'percent',
     ),
   );
-  const [mediaLibrary, setMediaLibrary] = useState<MediaAsset[]>(() => initialCache?.media ?? []);
+  const [mediaLibrary, setMediaLibrary] = useState<MediaAsset[]>(() =>
+    initialCache?.mediaCleared ? [] : (initialCache?.media ?? []),
+  );
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(() => initialCache?.settings ?? DEFAULT_SETTINGS);
 
   // Client Seller Marketplace state synced from Firestore /sellerListings
@@ -388,9 +390,9 @@ export default function App() {
 
   // Lazy-load media library only when Seller Center opens
   useEffect(() => {
-    if (!sellerCenterOpen || mediaLibrary.length > 0) return;
+    if (!sellerCenterOpen || mediaLibrary.length > 0 || initialCache?.mediaCleared) return;
     if (isFirestoreQuotaExceeded()) {
-      setMediaLibrary(DEFAULT_MEDIA_LIBRARY);
+      setMediaLibrary(initialCache?.mediaCleared ? [] : DEFAULT_MEDIA_LIBRARY);
       return;
     }
     let active = true;
@@ -402,19 +404,20 @@ export default function App() {
           .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
         if (collectionMedia.length > 0) {
           setMediaLibrary(collectionMedia);
-          writeStoreConfigCache({ media: collectionMedia });
+          writeStoreConfigCache({ media: collectionMedia, mediaCleared: false });
         } else {
-          setMediaLibrary(DEFAULT_MEDIA_LIBRARY);
+          setMediaLibrary([]);
+          writeStoreConfigCache({ media: [], mediaCleared: true });
         }
       })
       .catch((err) => {
-        setMediaLibrary(DEFAULT_MEDIA_LIBRARY);
+        setMediaLibrary(initialCache?.mediaCleared ? [] : DEFAULT_MEDIA_LIBRARY);
         noteFirestoreError(err, OperationType.LIST, 'storeMedia');
       });
     return () => {
       active = false;
     };
-  }, [sellerCenterOpen, mediaLibrary.length]);
+  }, [sellerCenterOpen, mediaLibrary.length, initialCache?.mediaCleared]);
 
   // Live subscription to Approved Public Client Seller Listings
   useEffect(() => {

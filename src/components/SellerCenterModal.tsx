@@ -202,10 +202,7 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
   onTogglePause,
   onDeleteListing,
 }) => {
-  const galleryPresets =
-    mediaLibrary.length > 0
-      ? mediaLibrary
-      : PRESET_GALLERY.map((p, idx) => ({ id: `p-${idx}`, ...p }));
+  const galleryPresets = mediaLibrary;
 
   const [tab, setTab] = useState<'listings' | 'create'>('listings');
   const [statusFilter, setStatusFilter] = useState<'all' | SellerListingStatus>('all');
@@ -1329,31 +1326,33 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                     </div>
 
                     {/* Preset Gallery */}
-                    <div>
-                      <p className="text-[11px] text-[#75757A] mb-1.5">Quick Store Samples:</p>
-                      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                        {galleryPresets.map((preset) => (
-                          <button
-                            key={preset.url}
-                            type="button"
-                            onClick={() => handleAddPresetPhoto(preset.url)}
-                            className={`shrink-0 rounded border overflow-hidden cursor-pointer ${
-                              images.includes(preset.url)
-                                ? 'border-[#DC2626] ring-1 ring-[#DC2626]'
-                                : 'border-[#EDEDED]'
-                            }`}
-                            title={preset.label}
-                          >
-                            <img
-                              src={preset.url}
-                              alt={preset.label}
-                              referrerPolicy="no-referrer"
-                              className="w-12 h-10 object-cover"
-                            />
-                          </button>
-                        ))}
+                    {galleryPresets.length > 0 && (
+                      <div>
+                        <p className="text-[11px] text-[#75757A] mb-1.5">Quick Store Samples:</p>
+                        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                          {galleryPresets.map((preset) => (
+                            <button
+                              key={preset.url}
+                              type="button"
+                              onClick={() => handleAddPresetPhoto(preset.url)}
+                              className={`shrink-0 rounded border overflow-hidden cursor-pointer ${
+                                images.includes(preset.url)
+                                  ? 'border-[#DC2626] ring-1 ring-[#DC2626]'
+                                  : 'border-[#EDEDED]'
+                              }`}
+                              title={preset.label}
+                            >
+                              <img
+                                src={preset.url}
+                                alt={preset.label}
+                                referrerPolicy="no-referrer"
+                                className="w-12 h-10 object-cover"
+                              />
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                    </div>
+                    )}
                   </div>
 
                   {/* Sizes & Color Variants Builder */}

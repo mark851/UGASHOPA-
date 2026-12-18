@@ -87,6 +87,7 @@ interface AdminPortalProps {
   onSaveVouchers: (next: PromoVoucher[]) => Promise<void>;
   onSaveMediaLibrary: (next: MediaAsset[]) => Promise<void>;
   onResetMediaLibrary: () => Promise<void>;
+  onClearMediaLibrary: () => Promise<void>;
   onAddMediaAsset: (asset: Omit<MediaAsset, 'id' | 'createdAtMs'>) => Promise<void>;
   onDeleteMediaAsset: (id: string) => Promise<void>;
   onDeleteReview: (reviewId: string) => Promise<void>;
@@ -119,6 +120,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   onSaveVouchers,
   onSaveMediaLibrary,
   onResetMediaLibrary,
+  onClearMediaLibrary,
   onAddMediaAsset,
   onDeleteMediaAsset,
   onDeleteReview,
@@ -441,6 +443,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               onResetCatalog={onResetCatalog}
               onAddMediaAsset={onAddMediaAsset}
               onDeleteMediaAsset={onDeleteMediaAsset}
+              onClearMediaLibrary={onClearMediaLibrary}
             />
           )}
 
@@ -462,6 +465,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               onResetSlides={onResetSlides}
               onAddMediaAsset={onAddMediaAsset}
               onDeleteMediaAsset={onDeleteMediaAsset}
+              onClearMediaLibrary={onClearMediaLibrary}
             />
           )}
 
@@ -472,6 +476,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               slides={slides}
               onSaveMediaLibrary={onSaveMediaLibrary}
               onResetMediaLibrary={onResetMediaLibrary}
+              onDeleteMediaAsset={onDeleteMediaAsset}
+              onClearMediaLibrary={onClearMediaLibrary}
             />
           )}
 

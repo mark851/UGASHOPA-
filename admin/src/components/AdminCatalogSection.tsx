@@ -23,6 +23,7 @@ interface AdminCatalogSectionProps {
   onResetCatalog: () => Promise<void>;
   onAddMediaAsset: (asset: Omit<MediaAsset, 'id' | 'createdAtMs'>) => Promise<void>;
   onDeleteMediaAsset: (id: string) => Promise<void>;
+  onClearMediaLibrary: () => Promise<void>;
 }
 
 function getProductImageList(p: Product): string[] {
@@ -37,6 +38,7 @@ export const AdminCatalogSection: React.FC<AdminCatalogSectionProps> = ({
   onResetCatalog,
   onAddMediaAsset,
   onDeleteMediaAsset,
+  onClearMediaLibrary,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
@@ -44,6 +46,7 @@ export const AdminCatalogSection: React.FC<AdminCatalogSectionProps> = ({
   const [newImageUrlInput, setNewImageUrlInput] = useState('');
   const [isNew, setIsNew] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [confirmClearLibrary, setConfirmClearLibrary] = useState(false);
   const [formError, setFormError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -620,9 +623,42 @@ export const AdminCatalogSection: React.FC<AdminCatalogSectionProps> = ({
 
                 {/* Pick or Delete from Storefront Image Library */}
                 <div>
-                  <p className="text-[11px] font-semibold text-slate-500 mb-1.5">
-                    Storefront Image Library (click to attach, × to delete):
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                    <p className="text-[11px] font-semibold text-slate-500">
+                      Storefront Image Library (click to attach, × to delete):
+                    </p>
+                    {mediaLibrary.length > 0 && !confirmClearLibrary && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearLibrary(true)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-700 rounded text-[10px] font-semibold cursor-pointer"
+                      >
+                        <Trash2 className="w-2.5 h-2.5" />
+                        <span>Delete All</span>
+                      </button>
+                    )}
+                    {confirmClearLibrary && (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await onClearMediaLibrary();
+                            setConfirmClearLibrary(false);
+                          }}
+                          className="px-2 py-0.5 bg-rose-600 hover:bg-rose-700 text-white rounded text-[10px] font-bold cursor-pointer"
+                        >
+                          Confirm Clear
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearLibrary(false)}
+                          className="px-2 py-0.5 bg-white border border-slate-200 text-slate-600 rounded text-[10px] font-semibold cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   {mediaLibrary.length === 0 ? (
                     <p className="text-[11px] text-slate-400">Image library is empty.</p>
                   ) : (

@@ -21,6 +21,7 @@ interface AdminBannersSectionProps {
   onResetSlides: () => Promise<void>;
   onAddMediaAsset: (asset: Omit<MediaAsset, 'id' | 'createdAtMs'>) => Promise<void>;
   onDeleteMediaAsset: (id: string) => Promise<void>;
+  onClearMediaLibrary: () => Promise<void>;
 }
 
 export const AdminBannersSection: React.FC<AdminBannersSectionProps> = ({
@@ -30,10 +31,12 @@ export const AdminBannersSection: React.FC<AdminBannersSectionProps> = ({
   onResetSlides,
   onAddMediaAsset,
   onDeleteMediaAsset,
+  onClearMediaLibrary,
 }) => {
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [urlInput, setUrlInput] = useState('');
   const [saving, setSaving] = useState(false);
+  const [confirmClearLibrary, setConfirmClearLibrary] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const libraryFileRef = useRef<HTMLInputElement>(null);
 
@@ -316,6 +319,37 @@ export const AdminBannersSection: React.FC<AdminBannersSectionProps> = ({
                     <Plus className="w-3 h-3" />
                     <span>Add Images to Library</span>
                   </button>
+                  {mediaLibrary.length > 0 && !confirmClearLibrary && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearLibrary(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-700 rounded text-[11px] font-semibold cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Delete All</span>
+                    </button>
+                  )}
+                  {confirmClearLibrary && (
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await onClearMediaLibrary();
+                          setConfirmClearLibrary(false);
+                        }}
+                        className="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-[11px] font-bold cursor-pointer"
+                      >
+                        Confirm Clear
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearLibrary(false)}
+                        className="px-2 py-1 bg-white border border-slate-200 text-slate-600 rounded text-[11px] font-semibold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
               {mediaLibrary.length === 0 ? (
