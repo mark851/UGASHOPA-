@@ -44,6 +44,9 @@ import {
   auth,
   db,
   handleFirestoreError,
+  isFirestoreQuotaExceeded,
+  isFirestoreQuotaOrUnavailableError,
+  noteFirestoreError,
   OperationType,
   signInWithGoogle,
   signOutUser,
@@ -82,13 +85,23 @@ export default function App() {
   const [initialCache] = useState(() => readStoreConfigCache());
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [configLoaded, setConfigLoaded] = useState<boolean>(() => Boolean(initialCache?.banners || initialCache?.products));
+  const hasCachedProducts = Boolean(initialCache?.products && initialCache.products.length > 0);
+  const hasCachedBanners = Boolean(initialCache?.banners && initialCache.banners.length > 0);
+  const [configLoaded, setConfigLoaded] = useState<boolean>(
+    () => hasCachedProducts && hasCachedBanners,
+  );
 
-  // Storefront Config synced live from Firestore /storeConfig (never flashes hardcoded defaults if cached or loading)
-  const [products, setProducts] = useState<Product[]>(() => initialCache?.products ?? []);
-  const [bannerSlides, setBannerSlides] = useState<HeroSlide[]>(() => initialCache?.banners ?? []);
+  // Storefront Config synced live from Firestore /storeConfig (never flashes empty when offline or quota-limited)
+  const [products, setProducts] = useState<Product[]>(() =>
+    hasCachedProducts ? initialCache!.products! : [],
+  );
+  const [bannerSlides, setBannerSlides] = useState<HeroSlide[]>(() =>
+    hasCachedBanners ? initialCache!.banners! : [],
+  );
   const [vouchers, setVouchers] = useState<PromoVoucher[]>(() =>
-    (initialCache?.vouchers ?? VOUCHERS).filter((v) => v.discountType === 'percent'),
+    (initialCache?.vouchers && initialCache.vouchers.length > 0 ? initialCache.vouchers : VOUCHERS).filter(
+      (v) => v.discountType === 'percent',
+    ),
   );
   const [mediaLibrary, setMediaLibrary] = useState<MediaAsset[]>(() => initialCache?.media ?? []);
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(() => initialCache?.settings ?? DEFAULT_SETTINGS);
@@ -202,9 +215,29 @@ export default function App() {
   // Load Storefront catalog, banners, vouchers, and settings via direct getDocs (avoids Watch stream congestion)
   useEffect(() => {
     let active = true;
-    let lastFetchMs = 0;
+    let lastFetchMs = initialCache?.updatedAtMs || 0;
+    const FRESH_CACHE_MS = 5 * 60 * 1000;
+    const VISIBILITY_REFRESH_MS = 10 * 60 * 1000;
+
+    const applyFallbackCatalog = () => {
+      const fallbackBanners =
+        initialCache?.banners && initialCache.banners.length > 0
+          ? initialCache.banners
+          : HERO_SLIDES;
+      const fallbackProducts =
+        initialCache?.products && initialCache.products.length > 0
+          ? initialCache.products
+          : PRODUCTS;
+      setBannerSlides((prev) => (prev.length > 0 ? prev : fallbackBanners));
+      setProducts((prev) => (prev.length > 0 ? prev : fallbackProducts));
+      setConfigLoaded(true);
+    };
 
     const loadStorefront = async () => {
+      if (isFirestoreQuotaExceeded()) {
+        applyFallbackCatalog();
+        return;
+      }
       lastFetchMs = Date.now();
       const [configRes, productsRes, bannersRes] = await Promise.allSettled([
         getDocs(query(collection(db, 'storeConfig'), limit(10))),
@@ -220,6 +253,7 @@ export default function App() {
       let nextVouchers: PromoVoucher[] | undefined;
       let nextSettings: StoreSettings | undefined;
       let configLoadedFromServer = false;
+      let anyFailed = false;
 
       if (configRes.status === 'fulfilled') {
         const snap = configRes.value;
@@ -259,7 +293,8 @@ export default function App() {
             ? { ...DEFAULT_SETTINGS, ...(settingsData.settings as Partial<StoreSettings>) }
             : undefined;
       } else {
-        handleFirestoreError(configRes.reason, OperationType.LIST, 'storeConfig');
+        anyFailed = true;
+        noteFirestoreError(configRes.reason, OperationType.LIST, 'storeConfig');
       }
 
       const collectionProducts: Product[] =
@@ -270,7 +305,8 @@ export default function App() {
               .map(({ sortOrder: _sort, ...rest }) => rest)
           : [];
       if (productsRes.status === 'rejected') {
-        handleFirestoreError(productsRes.reason, OperationType.LIST, 'storeProducts');
+        anyFailed = true;
+        noteFirestoreError(productsRes.reason, OperationType.LIST, 'storeProducts');
       }
 
       const collectionBanners: HeroSlide[] =
@@ -281,7 +317,8 @@ export default function App() {
               .map(({ sortOrder: _sort, ...rest }) => rest)
           : [];
       if (bannersRes.status === 'rejected') {
-        handleFirestoreError(bannersRes.reason, OperationType.LIST, 'storeBanners');
+        anyFailed = true;
+        noteFirestoreError(bannersRes.reason, OperationType.LIST, 'storeBanners');
       }
 
       const nextBanners =
@@ -289,18 +326,18 @@ export default function App() {
           ? collectionBanners
           : legacyBanners && legacyBanners.length > 0
             ? legacyBanners
-            : configLoadedFromServer && legacyBanners === undefined
-              ? HERO_SLIDES
-              : [];
+            : initialCache?.banners && initialCache.banners.length > 0
+              ? initialCache.banners
+              : HERO_SLIDES;
 
       const nextProducts =
         collectionProducts.length > 0
           ? collectionProducts
-          : legacyProducts !== undefined
+          : legacyProducts && legacyProducts.length > 0
             ? legacyProducts
-            : configLoadedFromServer
-              ? PRODUCTS
-              : [];
+            : initialCache?.products && initialCache.products.length > 0
+              ? initialCache.products
+              : PRODUCTS;
 
       setBannerSlides(nextBanners);
       setProducts(nextProducts);
@@ -311,20 +348,34 @@ export default function App() {
       if (nextVouchers) setVouchers(nextVouchers);
       if (nextSettings) setStoreSettings(nextSettings);
 
-      writeStoreConfigCache({
-        banners: nextBanners,
-        products: nextProducts,
-        ...(nextVouchers ? { vouchers: nextVouchers } : {}),
-        ...(nextSettings ? { settings: nextSettings } : {}),
-      });
+      if (!anyFailed && (configLoadedFromServer || collectionProducts.length > 0 || collectionBanners.length > 0)) {
+        writeStoreConfigCache({
+          banners: nextBanners,
+          products: nextProducts,
+          ...(nextVouchers ? { vouchers: nextVouchers } : {}),
+          ...(nextSettings ? { settings: nextSettings } : {}),
+        });
+      }
       setConfigLoaded(true);
     };
 
-    loadStorefront();
+    const cacheIsFresh =
+      hasCachedProducts &&
+      hasCachedBanners &&
+      initialCache?.updatedAtMs !== undefined &&
+      Date.now() - initialCache.updatedAtMs < FRESH_CACHE_MS;
+
+    if (!cacheIsFresh) {
+      loadStorefront().catch(() => applyFallbackCatalog());
+    }
 
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastFetchMs > 30000) {
-        loadStorefront();
+      if (
+        document.visibilityState === 'visible' &&
+        !isFirestoreQuotaExceeded() &&
+        Date.now() - lastFetchMs > VISIBILITY_REFRESH_MS
+      ) {
+        loadStorefront().catch(() => applyFallbackCatalog());
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
@@ -333,11 +384,15 @@ export default function App() {
       active = false;
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, []);
+  }, [hasCachedBanners, hasCachedProducts, initialCache]);
 
   // Lazy-load media library only when Seller Center opens
   useEffect(() => {
     if (!sellerCenterOpen || mediaLibrary.length > 0) return;
+    if (isFirestoreQuotaExceeded()) {
+      setMediaLibrary(DEFAULT_MEDIA_LIBRARY);
+      return;
+    }
     let active = true;
     getDocs(query(collection(db, 'storeMedia'), limit(200)))
       .then((snap) => {
@@ -353,7 +408,8 @@ export default function App() {
         }
       })
       .catch((err) => {
-        handleFirestoreError(err, OperationType.LIST, 'storeMedia');
+        setMediaLibrary(DEFAULT_MEDIA_LIBRARY);
+        noteFirestoreError(err, OperationType.LIST, 'storeMedia');
       });
     return () => {
       active = false;
@@ -362,7 +418,7 @@ export default function App() {
 
   // Live subscription to Approved Public Client Seller Listings
   useEffect(() => {
-    if (!authReady || !connectionChecked) return;
+    if (!authReady || !connectionChecked || isFirestoreQuotaExceeded()) return;
     const q = query(
       collection(db, 'sellerListings'),
       where('status', '==', 'approved'),
@@ -377,7 +433,7 @@ export default function App() {
         setApprovedSellerListings(list);
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'sellerListings');
+        noteFirestoreError(err, OperationType.LIST, 'sellerListings');
       },
     );
     return unsubApproved;
@@ -385,7 +441,7 @@ export default function App() {
 
   // Load public product reviews
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !connectionChecked || isFirestoreQuotaExceeded()) return;
     let active = true;
     const loadReviews = async () => {
       try {
@@ -408,18 +464,18 @@ export default function App() {
         });
         setCloudReviews(rows);
       } catch (err) {
-        handleFirestoreError(err, OperationType.LIST, 'reviews');
+        noteFirestoreError(err, OperationType.LIST, 'reviews');
       }
     };
     loadReviews();
     return () => {
       active = false;
     };
-  }, [authReady]);
+  }, [authReady, connectionChecked]);
 
   // Sync private customer profile, wishlist, addresses, orders, and own seller listings when signed in
   useEffect(() => {
-    if (!authReady || !connectionChecked || !user) {
+    if (!authReady || !connectionChecked || !user || isFirestoreQuotaExceeded()) {
       if (!user) {
         setCloudOrders([]);
         setAddresses([]);
@@ -444,7 +500,7 @@ export default function App() {
           { merge: true },
         );
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, profilePath);
+        noteFirestoreError(err, OperationType.WRITE, profilePath);
       }
     };
 
@@ -455,7 +511,7 @@ export default function App() {
         const snap = await getDocs(q);
         setWishlistIds(snap.docs.map((d) => d.id));
       } catch (err) {
-        handleFirestoreError(err, OperationType.LIST, path);
+        noteFirestoreError(err, OperationType.LIST, path);
       }
     };
 
@@ -479,7 +535,7 @@ export default function App() {
         });
         setAddresses(list);
       } catch (err) {
-        handleFirestoreError(err, OperationType.LIST, path);
+        noteFirestoreError(err, OperationType.LIST, path);
       }
     };
 
@@ -518,7 +574,7 @@ export default function App() {
         setCloudOrders(list);
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'orders');
+        noteFirestoreError(err, OperationType.LIST, 'orders');
       },
     );
 
@@ -531,7 +587,7 @@ export default function App() {
         setMySellerListings(list);
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'sellerListings');
+        noteFirestoreError(err, OperationType.LIST, 'sellerListings');
       },
     );
 
@@ -555,7 +611,12 @@ export default function App() {
     return combined.sort((a, b) => b.createdAtMs - a.createdAtMs);
   }, [cloudReviews]);
 
-  const activeOrders = user ? cloudOrders : guestOrders;
+  const activeOrders = useMemo(() => {
+    if (!user) return guestOrders;
+    const seen = new Set(cloudOrders.map((o) => o.id));
+    const localOnly = guestOrders.filter((o) => o.ownerId === user.uid && !seen.has(o.id));
+    return [...localOnly, ...cloudOrders].sort((a, b) => b.createdAtMs - a.createdAtMs);
+  }, [user, cloudOrders, guestOrders]);
 
   // Filtered & Sorted Products
   const filteredProducts = useMemo(() => {
@@ -870,6 +931,13 @@ export default function App() {
           ]);
         }
       } catch (err) {
+        if (isFirestoreQuotaOrUnavailableError(err)) {
+          setGuestOrders((prev) => [createdOrder, ...prev]);
+          setCart([]);
+          setAppliedVoucher(null);
+          showToast(`Order #${orderNumber} saved locally — confirm with seller on WhatsApp`);
+          return createdOrder;
+        }
         handleFirestoreError(err, OperationType.CREATE, orderPath);
       }
     } else {

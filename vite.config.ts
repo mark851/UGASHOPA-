@@ -48,11 +48,86 @@ function createAndroidDownloadMiddleware() {
   };
 }
 
+const DEV_SW_CLEANUP_SCRIPT = `self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.map((key) => caches.delete(key)));
+    await self.registration.unregister();
+    const clients = await self.clients.matchAll({ type: 'window' });
+    await Promise.allSettled(
+      clients.map(async (client) => {
+        if ('navigate' in client) {
+          try {
+            await client.navigate(client.url);
+          } catch {
+            // Ignore navigation errors inside restricted preview frames
+          }
+        }
+      }),
+    );
+  })());
+});
+`;
+
 export default defineConfig(() => {
+  const disableDevPwa = process.env.DISABLE_HMR === 'true';
   return {
     plugins: [
       react(),
       tailwindcss(),
+      // Neutralizes stale browser-cached dev SWs and vite-plugin-pwa's unconditional dev virtual module
+      // when HMR is disabled so import.meta.hot.send() cannot throw on a missing WebSocket.
+      ...(disableDevPwa
+        ? [
+            {
+              name: 'dev-pwa-cleanup',
+              apply: 'serve' as const,
+              configureServer(server: {
+                middlewares: {
+                  use: (
+                    fn: (
+                      req: IncomingMessage,
+                      res: ServerResponse,
+                      next: () => void,
+                    ) => void,
+                  ) => void;
+                };
+              }) {
+                server.middlewares.use((req, res, next) => {
+                  const urlPath = req.url?.split('?')[0] || '';
+                  if (urlPath === '/@vite-plugin-pwa/pwa-entry-point-loaded') {
+                    res.writeHead(200, {
+                      'Content-Type': 'text/javascript; charset=utf-8',
+                      'Cache-Control': 'no-store',
+                    });
+                    res.end('export default function registerDevSW() {}\n');
+                    return;
+                  }
+                  if (urlPath === '/dev-sw.js' || urlPath === '/sw.js') {
+                    res.writeHead(200, {
+                      'Content-Type': 'application/javascript; charset=utf-8',
+                      'Cache-Control': 'no-store',
+                    });
+                    res.end(DEV_SW_CLEANUP_SCRIPT);
+                    return;
+                  }
+                  if (urlPath === '/registerSW.js') {
+                    res.writeHead(200, {
+                      'Content-Type': 'application/javascript; charset=utf-8',
+                      'Cache-Control': 'no-store',
+                    });
+                    res.end('// Service worker registration disabled in dev mode\n');
+                    return;
+                  }
+                  next();
+                });
+              },
+            },
+          ]
+        : []),
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [

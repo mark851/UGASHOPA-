@@ -62,6 +62,45 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+let quotaExceeded = false;
+
+export function isFirestoreQuotaOrUnavailableError(error: unknown): boolean {
+  if (!error) return false;
+  const code =
+    typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code || '').toLowerCase()
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  if (
+    code === 'resource-exhausted' ||
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'failed-precondition'
+  ) {
+    return true;
+  }
+  return /quota|resource[-_ ]exhausted|429|offline|unavailable|could not reach/i.test(msg);
+}
+
+export function isFirestoreQuotaExceeded(): boolean {
+  return quotaExceeded;
+}
+
+export function noteFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null,
+): void {
+  if (isFirestoreQuotaOrUnavailableError(error)) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (/quota|resource[-_ ]exhausted|429/i.test(msg) || (typeof error === 'object' && error && 'code' in error && (error as { code?: string }).code === 'resource-exhausted')) {
+      quotaExceeded = true;
+    }
+    return;
+  }
+  handleFirestoreError(error, operationType, path);
+}
+
 let connectionTested = false;
 
 export async function testConnection(): Promise<void> {
@@ -70,6 +109,17 @@ export async function testConnection(): Promise<void> {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
+    if (isFirestoreQuotaOrUnavailableError(error)) {
+      const code =
+        typeof error === 'object' && error && 'code' in error
+          ? String((error as { code?: unknown }).code || '').toLowerCase()
+          : '';
+      const msg = error instanceof Error ? error.message : String(error);
+      if (code === 'resource-exhausted' || /quota|resource[-_ ]exhausted|429/i.test(msg)) {
+        quotaExceeded = true;
+      }
+      return;
+    }
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('Please check your Firebase configuration.');
     }

@@ -27,6 +27,8 @@ import {
   auth,
   db,
   handleFirestoreError,
+  isFirestoreQuotaExceeded,
+  noteFirestoreError,
   OperationType,
   signInWithGoogle,
   signOutUser,
@@ -167,14 +169,22 @@ export default function AdminApp() {
   const [initialCache] = useState(() => readStoreConfigCache());
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [configLoaded, setConfigLoaded] = useState<boolean>(() =>
-    Boolean(initialCache?.banners || initialCache?.products),
+  const hasCachedProducts = Boolean(initialCache?.products && initialCache.products.length > 0);
+  const hasCachedBanners = Boolean(initialCache?.banners && initialCache.banners.length > 0);
+  const [configLoaded, setConfigLoaded] = useState<boolean>(
+    () => hasCachedProducts && hasCachedBanners,
   );
 
-  const [products, setProducts] = useState<Product[]>(() => initialCache?.products ?? []);
-  const [bannerSlides, setBannerSlides] = useState<HeroSlide[]>(() => initialCache?.banners ?? []);
+  const [products, setProducts] = useState<Product[]>(() =>
+    hasCachedProducts ? initialCache!.products! : [],
+  );
+  const [bannerSlides, setBannerSlides] = useState<HeroSlide[]>(() =>
+    hasCachedBanners ? initialCache!.banners! : [],
+  );
   const [vouchers, setVouchers] = useState<PromoVoucher[]>(() =>
-    (initialCache?.vouchers ?? VOUCHERS).filter((v) => v.discountType === 'percent'),
+    (initialCache?.vouchers && initialCache.vouchers.length > 0 ? initialCache.vouchers : VOUCHERS).filter(
+      (v) => v.discountType === 'percent',
+    ),
   );
   const [mediaLibrary, setMediaLibrary] = useState<MediaAsset[]>(() => initialCache?.media ?? []);
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(
@@ -219,7 +229,36 @@ export default function AdminApp() {
   useEffect(() => {
     let active = true;
 
+    const applyFallbackCatalog = () => {
+      setBannerSlides((prev) =>
+        prev.length > 0
+          ? prev
+          : initialCache?.banners && initialCache.banners.length > 0
+            ? initialCache.banners
+            : HERO_SLIDES,
+      );
+      setProducts((prev) =>
+        prev.length > 0
+          ? prev
+          : initialCache?.products && initialCache.products.length > 0
+            ? initialCache.products
+            : PRODUCTS,
+      );
+      setMediaLibrary((prev) =>
+        prev.length > 0
+          ? prev
+          : initialCache?.media && initialCache.media.length > 0
+            ? initialCache.media
+            : DEFAULT_MEDIA_LIBRARY,
+      );
+      setConfigLoaded(true);
+    };
+
     const loadAdminCatalog = async () => {
+      if (isFirestoreQuotaExceeded()) {
+        applyFallbackCatalog();
+        return;
+      }
       const [configRes, productsRes, bannersRes, mediaRes] = await Promise.allSettled([
         getDocs(query(collection(db, 'storeConfig'), limit(10))),
         getDocs(query(collection(db, 'storeProducts'), limit(200))),
@@ -235,6 +274,7 @@ export default function AdminApp() {
       let nextVouchers: PromoVoucher[] | undefined;
       let nextSettings: StoreSettings | undefined;
       let legacyServerChecked = false;
+      let anyFailed = false;
 
       if (configRes.status === 'fulfilled') {
         const snap = configRes.value;
@@ -277,8 +317,8 @@ export default function AdminApp() {
             ? { ...DEFAULT_SETTINGS, ...(settingsData.settings as Partial<StoreSettings>) }
             : undefined;
       } else {
-        legacyServerChecked = true;
-        handleFirestoreError(configRes.reason, OperationType.LIST, 'storeConfig');
+        anyFailed = true;
+        noteFirestoreError(configRes.reason, OperationType.LIST, 'storeConfig');
       }
 
       let collectionProducts: Product[] = [];
@@ -295,7 +335,8 @@ export default function AdminApp() {
           .map(({ sortOrder: _sort, ...rest }) => rest);
         storeProductDocsRef.current = nextFingerprints;
       } else {
-        handleFirestoreError(productsRes.reason, OperationType.LIST, 'storeProducts');
+        anyFailed = true;
+        noteFirestoreError(productsRes.reason, OperationType.LIST, 'storeProducts');
       }
 
       let collectionBanners: HeroSlide[] = [];
@@ -312,7 +353,8 @@ export default function AdminApp() {
           .map(({ sortOrder: _sort, ...rest }) => rest);
         storeBannerDocsRef.current = nextFingerprints;
       } else {
-        handleFirestoreError(bannersRes.reason, OperationType.LIST, 'storeBanners');
+        anyFailed = true;
+        noteFirestoreError(bannersRes.reason, OperationType.LIST, 'storeBanners');
       }
 
       let collectionMedia: MediaAsset[] = [];
@@ -328,7 +370,8 @@ export default function AdminApp() {
           .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
         storeMediaDocsRef.current = nextFingerprints;
       } else {
-        handleFirestoreError(mediaRes.reason, OperationType.LIST, 'storeMedia');
+        anyFailed = true;
+        noteFirestoreError(mediaRes.reason, OperationType.LIST, 'storeMedia');
       }
 
       const nextBanners =
@@ -336,27 +379,27 @@ export default function AdminApp() {
           ? collectionBanners
           : legacyBanners && legacyBanners.length > 0
             ? legacyBanners
-            : legacyServerChecked && legacyBanners === undefined
-              ? HERO_SLIDES
-              : [];
+            : initialCache?.banners && initialCache.banners.length > 0
+              ? initialCache.banners
+              : HERO_SLIDES;
 
       const nextProducts =
         collectionProducts.length > 0
           ? collectionProducts
-          : legacyProducts !== undefined
+          : legacyProducts && legacyProducts.length > 0
             ? legacyProducts
-            : legacyServerChecked
-              ? PRODUCTS
-              : [];
+            : initialCache?.products && initialCache.products.length > 0
+              ? initialCache.products
+              : PRODUCTS;
 
       const nextMedia =
         collectionMedia.length > 0
           ? collectionMedia
-          : legacyMedia !== undefined
+          : legacyMedia && legacyMedia.length > 0
             ? legacyMedia
-            : legacyServerChecked
-              ? DEFAULT_MEDIA_LIBRARY
-              : [];
+            : initialCache?.media && initialCache.media.length > 0
+              ? initialCache.media
+              : DEFAULT_MEDIA_LIBRARY;
 
       setBannerSlides(nextBanners);
       setProducts(nextProducts);
@@ -364,25 +407,27 @@ export default function AdminApp() {
       if (nextVouchers) setVouchers(nextVouchers);
       if (nextSettings) setStoreSettings(nextSettings);
 
-      writeStoreConfigCache({
-        banners: nextBanners,
-        products: nextProducts,
-        media: nextMedia,
-        ...(nextVouchers ? { vouchers: nextVouchers } : {}),
-        ...(nextSettings ? { settings: nextSettings } : {}),
-      });
+      if (!anyFailed && (legacyServerChecked || collectionProducts.length > 0 || collectionBanners.length > 0)) {
+        writeStoreConfigCache({
+          banners: nextBanners,
+          products: nextProducts,
+          media: nextMedia,
+          ...(nextVouchers ? { vouchers: nextVouchers } : {}),
+          ...(nextSettings ? { settings: nextSettings } : {}),
+        });
+      }
       setConfigLoaded(true);
     };
 
-    loadAdminCatalog();
+    loadAdminCatalog().catch(() => applyFallbackCatalog());
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialCache]);
 
   // Load public product reviews for moderation
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !connectionChecked || isFirestoreQuotaExceeded()) return;
     let active = true;
     const loadReviews = async () => {
       try {
@@ -404,18 +449,18 @@ export default function AdminApp() {
         });
         setCloudReviews(rows);
       } catch (err) {
-        handleFirestoreError(err, OperationType.LIST, 'reviews');
+        noteFirestoreError(err, OperationType.LIST, 'reviews');
       }
     };
     loadReviews();
     return () => {
       active = false;
     };
-  }, [authReady]);
+  }, [authReady, connectionChecked]);
 
   // Admin-only live subscriptions for all orders & seller listings
   useEffect(() => {
-    if (!authReady || !connectionChecked || !user) {
+    if (!authReady || !connectionChecked || !user || isFirestoreQuotaExceeded()) {
       setOrders([]);
       setSellerListings([]);
       return;
@@ -459,7 +504,7 @@ export default function AdminApp() {
         setOrders(list);
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'orders');
+        noteFirestoreError(err, OperationType.LIST, 'orders');
       },
     );
 
@@ -472,7 +517,7 @@ export default function AdminApp() {
         setSellerListings(list);
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'sellerListings');
+        noteFirestoreError(err, OperationType.LIST, 'sellerListings');
       },
     );
 

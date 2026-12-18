@@ -27,6 +27,7 @@ export interface StoreConfigCache {
   vouchers?: PromoVoucher[];
   media?: MediaAsset[];
   settings?: StoreSettings;
+  updatedAtMs?: number;
 }
 
 export function readStoreConfigCache(): StoreConfigCache | null {
@@ -51,7 +52,7 @@ export function writeStoreConfigCache(patch: Partial<StoreConfigCache>): void {
     try {
       const raw = localStorage.getItem(STORE_CONFIG_CACHE_KEY);
       const existing = raw ? (JSON.parse(raw) as StoreConfigCache) : {};
-      const merged: StoreConfigCache = { ...existing, ...corePatch };
+      const merged: StoreConfigCache = { ...existing, ...corePatch, updatedAtMs: Date.now() };
       localStorage.setItem(STORE_CONFIG_CACHE_KEY, JSON.stringify(merged));
     } catch {
       // Ignore localStorage quota exceeded errors; Firestore remains authoritative
