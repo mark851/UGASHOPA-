@@ -1,0 +1,6 @@
+{
+  "name": "DORAH FASHIONS",
+  "description": "Shop premium bag beads, handmade accessories and beautiful bead-making supplies at DORAH FASHIONS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

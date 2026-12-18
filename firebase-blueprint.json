@@ -1,0 +1,548 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private customer profile information scoped strictly to the owning user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "updatedAt"]
+    },
+    "UserAddress": {
+      "title": "UserAddress",
+      "description": "Saved customer delivery address in Uganda.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 30
+        },
+        "city": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "street": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "landmark": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "fullName", "phone", "city", "street", "isDefault", "createdAt", "updatedAt"]
+    },
+    "WishlistItem": {
+      "title": "WishlistItem",
+      "description": "A saved product in a customer's wishlist.",
+      "type": "object",
+      "properties": {
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "addedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["productId", "ownerId", "addedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer marketplace order with delivery details and tracking state.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderNumber": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "customerPhone": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 30
+        },
+        "deliveryCity": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "deliveryMethod": {
+          "type": "string",
+          "enum": ["boda", "taxi", "doorstep", "pickup"]
+        },
+        "addressSummary": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 250
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["cod", "momo", "card_whatsapp"]
+        },
+        "promoCode": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "deliveryFee": {
+          "type": "number"
+        },
+        "discountAmount": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["placed", "confirmed", "shipped", "delivered", "cancelled"]
+        },
+        "items": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "orderNumber",
+        "ownerId",
+        "customerName",
+        "customerPhone",
+        "deliveryCity",
+        "deliveryMethod",
+        "addressSummary",
+        "paymentMethod",
+        "subtotal",
+        "deliveryFee",
+        "discountAmount",
+        "total",
+        "status",
+        "items",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProductReview": {
+      "title": "ProductReview",
+      "description": "Publicly readable customer review for a storefront product (no PII stored).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "rating": {
+          "type": "number"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "comment": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 800
+        },
+        "verifiedPurchase": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "productId", "authorId", "authorName", "rating", "title", "comment", "verifiedPurchase", "createdAt", "updatedAt"]
+    },
+    "StoreConfig": {
+      "title": "StoreConfig",
+      "description": "Publicly readable storefront configuration document (banners, catalog, vouchers, settings, media library) editable only by admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "items": {
+          "type": "array"
+        },
+        "settings": {
+          "type": "object"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "updatedBy", "updatedAt"]
+    },
+    "SellerListing": {
+      "title": "SellerListing",
+      "description": "Marketplace product listed by a registered client seller.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sellerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sellerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "sellerPhone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "brand": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "audience": {
+          "type": "string",
+          "enum": ["Ladies", "Men", "Unisex"]
+        },
+        "price": {
+          "type": "number"
+        },
+        "originalPrice": {
+          "type": "number"
+        },
+        "image": {
+          "type": "string",
+          "maxLength": 900000
+        },
+        "images": {
+          "type": "array"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 1000
+        },
+        "material": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "deliveryOption": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "negotiable": {
+          "type": "boolean"
+        },
+        "variants": {
+          "type": "array"
+        },
+        "stock": {
+          "type": "number"
+        },
+        "condition": {
+          "type": "string",
+          "enum": ["Brand New", "Handmade", "Pre-Loved"]
+        },
+        "city": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "status": {
+          "type": "string",
+          "enum": ["approved", "pending", "paused", "rejected"]
+        },
+        "reviewNote": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "sellerId",
+        "sellerName",
+        "name",
+        "brand",
+        "category",
+        "audience",
+        "price",
+        "image",
+        "description",
+        "stock",
+        "condition",
+        "city",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StoreProduct": {
+      "title": "StoreProduct",
+      "description": "Individual official storefront product document managed by admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sortOrder": { "type": "number" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "brand": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "audience": { "type": "string", "enum": ["Ladies", "Men", "Unisex"] },
+        "price": { "type": "number" },
+        "originalPrice": { "type": "number" },
+        "discountPercent": { "type": "number" },
+        "image": { "type": "string", "maxLength": 950000 },
+        "images": { "type": "array" },
+        "description": { "type": "string", "maxLength": 4000 },
+        "specs": { "type": "array" },
+        "variants": { "type": "array" },
+        "rating": { "type": "number" },
+        "reviewCount": { "type": "number" },
+        "stock": { "type": "number" },
+        "initialStock": { "type": "number" },
+        "isFlashSale": { "type": "boolean" },
+        "isOfficialStore": { "type": "boolean" },
+        "isExpress": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "brand", "category", "price", "image", "description", "specs", "rating", "reviewCount", "stock", "initialStock", "updatedBy", "updatedAt"]
+    },
+    "StoreBanner": {
+      "title": "StoreBanner",
+      "description": "Individual hero banner slide managed by admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sortOrder": { "type": "number" },
+        "eyebrow": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "maxLength": 200 },
+        "subtitle": { "type": "string", "maxLength": 500 },
+        "ctaLabel": { "type": "string", "maxLength": 80 },
+        "filterCategory": { "type": "string", "maxLength": 80 },
+        "onlyFlash": { "type": "boolean" },
+        "image": { "type": "string", "maxLength": 950000 },
+        "accentBg": { "type": "string", "maxLength": 160 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "eyebrow", "title", "subtitle", "ctaLabel", "filterCategory", "image", "accentBg", "updatedBy", "updatedAt"]
+    },
+    "StoreMedia": {
+      "title": "StoreMedia",
+      "description": "Individual uploaded or URL image asset in the admin media library.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "url": { "type": "string", "minLength": 1, "maxLength": 950000 },
+        "category": { "type": "string", "maxLength": 60 },
+        "createdAtMs": { "type": "number" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "label", "url", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/{profileId}": {
+      "schema": "UserProfile",
+      "description": "Private profile document belonging strictly to userId."
+    },
+    "/users/{userId}/addresses/{addressId}": {
+      "schema": "UserAddress",
+      "description": "Customer delivery addresses belonging strictly to userId."
+    },
+    "/users/{userId}/wishlist/{productId}": {
+      "schema": "WishlistItem",
+      "description": "Customer saved wishlist items belonging strictly to userId."
+    },
+    "/orders/{orderId}": {
+      "schema": "Order",
+      "description": "Customer marketplace orders scoped to ownerId or admin."
+    },
+    "/reviews/{reviewId}": {
+      "schema": "ProductReview",
+      "description": "Product reviews readable by all visitors, writable by verified author."
+    },
+    "/storeConfig/{configId}": {
+      "schema": "StoreConfig",
+      "description": "Admin-managed storefront vouchers and delivery settings (plus legacy config fallback)."
+    },
+    "/storeProducts/{productId}": {
+      "schema": "StoreProduct",
+      "description": "Admin-managed official storefront product documents."
+    },
+    "/storeBanners/{slideId}": {
+      "schema": "StoreBanner",
+      "description": "Admin-managed homepage hero banner slides."
+    },
+    "/storeMedia/{mediaId}": {
+      "schema": "StoreMedia",
+      "description": "Admin-managed storefront image library assets."
+    },
+    "/sellerListings/{listingId}": {
+      "schema": "SellerListing",
+      "description": "Client-listed marketplace products readable when approved (or by seller/admin) and moderated by admin."
+    }
+  }
+}

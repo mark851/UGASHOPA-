@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f7f3ed"><meta name="description" content="Shop premium bag beads, handmade accessories and beautiful bead-making supplies at DORAH FASHIONS.">
+<title>DORAH FASHIONS | Beautiful Beads. Beautiful Creations.</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="announcement">CRAFTED WITH LOVE · DELIVERY AVAILABLE ACROSS UGANDA</div>
+<header class="header">
+ <a class="brand" href="#"><span class="brand-mark">D</span><span><b>DORAH FASHIONS</b><small>THE BEAD & ATELIER HOUSE</small></span></a>
+ <nav><a href="#shop">Shop</a><a href="#story">Our Story</a><a href="#reviews">Reviews</a></nav>
+ <div class="header-actions"><button class="icon-btn" id="searchToggle" aria-label="Search">⌕</button><button class="cart-button" id="openCart">Bag <span id="cartCount">0</span></button><button class="menu-btn" id="menuToggle">☰</button></div>
+</header>
+<main>
+<section class="hero">
+ <div class="hero-copy"><span class="eyebrow">THE ART OF BEAUTIFUL DETAILS</span><h1>Beautiful Beads.<br><i>Beautiful Creations.</i></h1><p>Discover exquisite bag-making beads, luminous pearls, crystal accents and thoughtfully selected accessories for your next masterpiece.</p><a class="primary-btn" href="#shop">Explore the collection <span>↗</span></a><div class="hero-note"><span>✦</span> Curated materials for inspired makers</div></div>
+ <div class="hero-image"><img src="/images/hero-beads.jpg" alt="Beautiful selection of colourful premium beads"><div class="image-stamp">MADE FOR<br><b>CREATIVITY</b></div></div>
+</section>
+<section class="trust-row"><div><b>01</b><span>Quality materials</span></div><div><b>02</b><span>Beautiful selections</span></div><div><b>03</b><span>Uganda-wide delivery</span></div></section>
+<section class="shop-section" id="shop">
+ <div class="section-heading"><div><span class="eyebrow">FIND YOUR NEXT FAVOURITE</span><h2>Shop the collection</h2></div><p>Little details. Extraordinary results.</p></div>
+ <div class="search-wrap" id="searchWrap"><input id="searchInput" type="search" placeholder="Search beads, kits and accessories..."></div>
+ <div class="shop-controls"><div class="categories" id="categories"></div><select id="sortSelect" aria-label="Sort products"><option value="featured">Featured</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option></select></div>
+ <div class="product-grid" id="productGrid"></div>
+</section>
+<section class="atelier" id="story"><div class="atelier-image"><img src="/images/pearl-tote.jpg" alt="Pearl and gold beaded handbag"></div><div class="atelier-copy"><span class="eyebrow">A LITTLE ABOUT US</span><h2>Made for the joy<br>of creating.</h2><p>DORAH FASHIONS brings together beautiful beads, thoughtful accessories and creative inspiration. Whether you are making your first beaded bag or creating a signature piece, find materials that help bring your ideas to life.</p><a href="#shop" class="text-link">Discover our collection ↗</a></div></section>
+<section class="reviews" id="reviews"><span class="eyebrow">KIND WORDS</span><h2>Loved by creative hands</h2><div class="review-grid"><article><div class="stars">★★★★★</div><p>“The pearl luster is extraordinary. The quality made my finished bag look so elegant.”</p><b>Grace N.</b><small>Kampala</small></article><article><div class="stars">★★★★★</div><p>“Beautiful crystal colours and lovely accessories. I found everything I needed for my project.”</p><b>Brenda A.</b><small>Entebbe</small></article><article><div class="stars">★★★★★</div><p>“My custom pieces turned out beautifully. I will definitely be ordering again.”</p><b>Sylvia K.</b><small>Mbarara</small></article></div></section>
+<section class="newsletter"><div><span class="eyebrow">LET'S MAKE SOMETHING BEAUTIFUL</span><h2>Have a special idea?</h2><p>Talk to us about custom colours, bulk supplies or a bespoke beaded creation.</p></div><a class="primary-btn" href="https://wa.me/256775803896" target="_blank" rel="noopener">Chat on WhatsApp ↗</a></section>
+</main>
+<footer><a class="brand" href="#"><span class="brand-mark">D</span><span><b>DORAH FASHIONS</b><small>THE BEAD & ATELIER HOUSE</small></span></a><p>Beautiful materials. Beautifully made.</p><small>© <span id="year"></span> DORAH FASHIONS. All rights reserved.</small></footer>
+<div class="overlay" id="overlay"></div><aside class="cart-drawer" id="cartDrawer"><div class="drawer-head"><h2>Your shopping bag</h2><button id="closeCart" class="close-btn">×</button></div><div id="cartItems" class="cart-items"></div><div class="cart-bottom"><div class="subtotal"><span>Subtotal</span><b id="subtotal">UGX 0</b></div><p>Delivery fee is confirmed during checkout.</p><button id="checkoutBtn" class="primary-btn full">Continue to WhatsApp checkout ↗</button></div></aside>
+<div class="toast" id="toast"></div>
+<script src="/app.js"></script>
+</body></html>
