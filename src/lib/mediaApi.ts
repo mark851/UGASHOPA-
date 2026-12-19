@@ -104,7 +104,11 @@ export async function saveServerStoreConfigResult(
       return {
         data: null,
         status: res.status,
-        error: errorMsg || `Server rejected save (HTTP ${res.status}).`,
+        error:
+          errorMsg ||
+          (res.status === 413
+            ? 'Image payload was too large (HTTP 413). Re-save after images finish uploading to Cloudinary.'
+            : `Server rejected save (HTTP ${res.status}).`),
       };
     }
     return { data: (await res.json()) as StoreConfigCache, status: res.status };
@@ -121,14 +125,20 @@ export async function saveServerStoreConfig(
   return result.data;
 }
 
-export async function uploadImageToServer(
+export interface UploadImageResult {
+  url: string | null;
+  error?: string;
+  status?: number;
+}
+
+export async function uploadImageToServerResult(
   dataUrl: string,
   filename?: string,
   idToken?: string,
   folder: 'library' | 'banners' | 'products' | 'sellers' = 'library',
   timeoutMs = 15000,
-): Promise<string | null> {
-  if (!dataUrl.startsWith('data:image/')) return dataUrl;
+): Promise<UploadImageResult> {
+  if (!dataUrl.startsWith('data:image/')) return { url: dataUrl };
   try {
     const res = await fetchWithTimeout(
       '/api/uploads',
@@ -139,12 +149,44 @@ export async function uploadImageToServer(
       },
       timeoutMs,
     );
-    if (!res.ok) return null;
+    if (!res.ok) {
+      let errorMsg: string | undefined;
+      try {
+        const errBody = (await res.json()) as { error?: string };
+        if (typeof errBody?.error === 'string' && errBody.error.trim()) {
+          errorMsg = errBody.error.trim();
+        }
+      } catch {
+        // Ignore JSON parse failure
+      }
+      return {
+        url: null,
+        status: res.status,
+        error:
+          errorMsg ||
+          (res.status === 413
+            ? 'Image file is too large to upload (HTTP 413).'
+            : `Image upload failed (HTTP ${res.status}).`),
+      };
+    }
     const data = (await res.json()) as { url?: string };
-    return typeof data.url === 'string' && data.url ? data.url : null;
+    return typeof data.url === 'string' && data.url
+      ? { url: data.url, status: res.status }
+      : { url: null, status: res.status, error: 'Server did not return an image URL.' };
   } catch {
-    return null;
+    return { url: null, error: 'Network error while uploading image.' };
   }
+}
+
+export async function uploadImageToServer(
+  dataUrl: string,
+  filename?: string,
+  idToken?: string,
+  folder: 'library' | 'banners' | 'products' | 'sellers' = 'library',
+  timeoutMs = 15000,
+): Promise<string | null> {
+  const result = await uploadImageToServerResult(dataUrl, filename, idToken, folder, timeoutMs);
+  return result.url;
 }
 
 export async function uploadSellerImageToServer(

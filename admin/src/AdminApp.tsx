@@ -44,6 +44,7 @@ import {
   saveServerStoreConfigResult,
   syncCloudinaryLibrary,
   uploadImageToServer,
+  uploadImageToServerResult,
 } from './lib/mediaApi';
 import {
   DEFAULT_SETTINGS,
@@ -112,6 +113,7 @@ export default function AdminApp() {
   const serverHasProductsRef = useRef(false);
   const serverHasBannersRef = useRef(false);
   const serverHasMediaRef = useRef(false);
+  const uploadedUrlCacheRef = useRef<Map<string, string>>(new Map());
 
   const showToast = (msg: string, durationMs = 3000) => {
     setToastMsg(msg);
@@ -375,38 +377,145 @@ export default function AdminApp() {
 
   // --- Image, Banner, Product, Voucher, Settings handlers (NO Firebase Firestore!) ---
 
-  const resolveUploadedImageUrl = async (
-    dataUrl: string,
-    filename?: string,
-    folder: 'library' | 'banners' | 'products' | 'sellers' = 'library',
-  ): Promise<string> => {
-    if (!dataUrl || !dataUrl.startsWith('data:image/')) return dataUrl;
-    const token = await getAdminIdToken();
-    const uploadedUrl = await uploadImageToServer(dataUrl, filename, token, folder);
-    return uploadedUrl || dataUrl;
+  const estimatePayloadBytes = (value: unknown): number => {
+    try {
+      return new TextEncoder().encode(JSON.stringify(value)).length;
+    } catch {
+      return 0;
+    }
   };
 
-  const resolveProductImages = async (item: Product, token?: string): Promise<Product> => {
-    const primary = item.image
-      ? item.image.startsWith('data:image/')
-        ? (await uploadImageToServer(item.image, item.name, token, 'products')) || item.image
-        : item.image
-      : '';
-    const gallery = Array.isArray(item.images)
-      ? await Promise.all(
-          item.images.map(async (url) =>
-            url.startsWith('data:image/')
-              ? (await uploadImageToServer(url, item.name, token, 'products')) || url
-              : url,
-          ),
-        )
-      : undefined;
+  const resolveUploadedImageUrlStrict = async (
+    rawUrl: string,
+    filename: string | undefined,
+    token: string | undefined,
+    folder: 'library' | 'banners' | 'products' | 'sellers' = 'library',
+  ): Promise<{ url: string; error?: string; isDataUrlRemaining: boolean }> => {
+    const trimmed = (rawUrl || '').trim();
+    if (!trimmed) return { url: '', isDataUrlRemaining: false };
+    if (!trimmed.startsWith('data:image/')) {
+      return { url: trimmed, isDataUrlRemaining: false };
+    }
+    const cached = uploadedUrlCacheRef.current.get(trimmed);
+    if (cached) {
+      return { url: cached, isDataUrlRemaining: false };
+    }
+    // Keep every individual upload well under Vercel's 4.5 MB request body limit
+    const compact = await recompressDataUrl(trimmed, 1200, 0.8, 620000);
+    const cachedCompact = uploadedUrlCacheRef.current.get(compact);
+    if (cachedCompact) {
+      uploadedUrlCacheRef.current.set(trimmed, cachedCompact);
+      return { url: cachedCompact, isDataUrlRemaining: false };
+    }
+    const res = await uploadImageToServerResult(compact, filename, token, folder);
+    if (res.url && !res.url.startsWith('data:image/')) {
+      uploadedUrlCacheRef.current.set(trimmed, res.url);
+      uploadedUrlCacheRef.current.set(compact, res.url);
+      return { url: res.url, isDataUrlRemaining: false };
+    }
     return {
-      ...item,
-      id: sanitizeFirestoreId(item.id, 'prod'),
-      image: primary || gallery?.[0] || '',
-      ...(gallery ? { images: Array.from(new Set(gallery.filter(Boolean))) } : {}),
+      url: compact,
+      error: res.error || 'Could not upload image to Cloudinary.',
+      isDataUrlRemaining: true,
     };
+  };
+
+  const resolveProductImagesStrict = async (
+    item: Product,
+    token?: string,
+  ): Promise<{ product: Product; failedError?: string }> => {
+    let failedError: string | undefined;
+    let primary = '';
+    if (item.image) {
+      const res = await resolveUploadedImageUrlStrict(item.image, item.name, token, 'products');
+      if (res.isDataUrlRemaining) {
+        failedError = failedError || res.error;
+      } else {
+        primary = res.url;
+      }
+    }
+    const gallery: string[] = [];
+    if (Array.isArray(item.images)) {
+      for (const url of item.images) {
+        if (!url) continue;
+        const res = await resolveUploadedImageUrlStrict(url, item.name, token, 'products');
+        if (res.isDataUrlRemaining) {
+          failedError = failedError || res.error;
+        } else if (res.url) {
+          gallery.push(res.url);
+        }
+      }
+    }
+    const mergedGallery = Array.from(new Set([primary, ...gallery].filter(Boolean)));
+    const resolvedPrimary = primary || mergedGallery[0] || '';
+    return {
+      product: {
+        ...item,
+        id: sanitizeFirestoreId(item.id, 'prod'),
+        image: resolvedPrimary,
+        ...(Array.isArray(item.images) ? { images: mergedGallery } : {}),
+      },
+      failedError,
+    };
+  };
+
+  const resolveAllProductsStrict = async (
+    list: Product[],
+    token?: string,
+  ): Promise<{ products: Product[]; failedError?: string }> => {
+    const resolved: Product[] = [];
+    let failedError: string | undefined;
+    for (let i = 0; i < list.length; i += 3) {
+      const batch = list.slice(i, i + 3);
+      const batchResults = await Promise.all(
+        batch.map((item) => resolveProductImagesStrict(item, token)),
+      );
+      for (const r of batchResults) {
+        resolved.push(r.product);
+        if (!failedError && r.failedError) failedError = r.failedError;
+      }
+    }
+    return { products: resolved, failedError };
+  };
+
+  // Never send a JSON body larger than ~2.2 MB to Vercel's 4.5 MB serverless limit
+  const saveProductsSafely = async (
+    list: Product[],
+    token?: string,
+  ): Promise<{ data: typeof list | null; error?: string }> => {
+    const MAX_PATCH_BYTES = 2_200_000;
+    const fullPayload = { products: list, productsCleared: list.length === 0 };
+    if (list.length === 0 || estimatePayloadBytes(fullPayload) <= MAX_PATCH_BYTES) {
+      const res = await saveServerStoreConfigResult(fullPayload, token);
+      if (!res.data) return { data: null, error: res.error };
+      serverHasProductsRef.current = true;
+      return { data: Array.isArray(res.data.products) ? res.data.products : list };
+    }
+
+    // Chunk oversized catalogs: seed initial batch, then upsert remaining items individually
+    const seedBatch: Product[] = [];
+    let seedBytes = 64;
+    let idx = 0;
+    while (idx < list.length) {
+      const itemBytes = estimatePayloadBytes(list[idx]) + 2;
+      if (seedBatch.length > 0 && seedBytes + itemBytes > MAX_PATCH_BYTES) break;
+      seedBatch.push(list[idx]);
+      seedBytes += itemBytes;
+      idx += 1;
+    }
+
+    let lastRes = await saveServerStoreConfigResult(
+      { products: seedBatch, productsCleared: false },
+      token,
+    );
+    if (!lastRes.data) return { data: null, error: lastRes.error };
+    serverHasProductsRef.current = true;
+
+    for (; idx < list.length; idx += 1) {
+      lastRes = await saveServerStoreConfigResult({ upsertProduct: list[idx] }, token);
+      if (!lastRes.data) return { data: null, error: lastRes.error };
+    }
+    return { data: Array.isArray(lastRes.data.products) ? lastRes.data.products : list };
   };
 
   const syncProducts = async (next: Product[], successMsg: string) => {
@@ -414,36 +523,27 @@ export default function AdminApp() {
     writeStoreConfigCache({ products: next, productsCleared: next.length === 0 });
 
     const token = await getAdminIdToken();
-    const hasDataUrl = next.some(
-      (item) =>
-        item.image?.startsWith('data:image/') ||
-        item.images?.some((url) => url.startsWith('data:image/')),
-    );
-    const resolved = hasDataUrl
-      ? await Promise.all(next.map((item) => resolveProductImages(item, token)))
-      : next.map((item) => ({
-          ...item,
-          id: sanitizeFirestoreId(item.id, 'prod'),
-        }));
-
-    const saveResult = await saveServerStoreConfigResult(
-      { products: resolved, productsCleared: resolved.length === 0 },
-      token,
-    );
-    const saved = saveResult.data;
-    if (saved) {
-      serverHasProductsRef.current = true;
+    const { products: resolved, failedError } = await resolveAllProductsStrict(next, token);
+    if (failedError) {
+      showToast(`Saved locally only — ${failedError}`, 6000);
+      return;
     }
-    const finalList = Array.isArray(saved?.products) ? saved.products : resolved;
 
-    setProducts(finalList);
-    writeStoreConfigCache({ products: finalList, productsCleared: finalList.length === 0 });
-    showToast(
-      saved
-        ? successMsg
-        : `Saved locally only — ${saveResult.error || 'could not sync to Cloudinary'}`,
-      saved ? 3000 : 6000,
-    );
+    const saveResult = await saveProductsSafely(resolved, token);
+    if (!saveResult.data) {
+      showToast(
+        `Saved locally only — ${saveResult.error || 'could not sync to Cloudinary'}`,
+        6000,
+      );
+      return;
+    }
+
+    setProducts(saveResult.data);
+    writeStoreConfigCache({
+      products: saveResult.data,
+      productsCleared: saveResult.data.length === 0,
+    });
+    showToast(successMsg);
   };
 
   const handleUpsertProduct = async (product: Product, isNew = false) => {
@@ -462,36 +562,66 @@ export default function AdminApp() {
     });
 
     const token = await getAdminIdToken();
-    const cleanProduct = await resolveProductImages(optimisticProduct, token);
-
-    const saveResult = await saveServerStoreConfigResult(
-      serverHasProductsRef.current
-        ? { upsertProduct: cleanProduct }
-        : {
-            products: optimisticNext.map((p) => (p.id === cleanId ? cleanProduct : p)),
-            productsCleared: false,
-          },
+    const { product: cleanProduct, failedError } = await resolveProductImagesStrict(
+      optimisticProduct,
       token,
     );
-    const saved = saveResult.data;
-
-    if (saved) {
-      serverHasProductsRef.current = true;
+    if (failedError) {
+      showToast(`Saved locally only — ${failedError}`, 6000);
+      return;
     }
-    const finalList = Array.isArray(saved?.products)
-      ? saved.products
-      : optimisticNext.map((p) => (p.id === cleanId ? cleanProduct : p));
+
+    let finalList: Product[];
+    if (serverHasProductsRef.current) {
+      const saveResult = await saveServerStoreConfigResult({ upsertProduct: cleanProduct }, token);
+      if (!saveResult.data) {
+        showToast(
+          `Saved locally only — ${saveResult.error || 'could not sync to Cloudinary'}`,
+          6000,
+        );
+        return;
+      }
+      serverHasProductsRef.current = true;
+      finalList = Array.isArray(saveResult.data.products)
+        ? saveResult.data.products
+        : optimisticNext.map((p) => (p.id === cleanId ? cleanProduct : p));
+    } else {
+      // Upload any cached base64 images on other products individually first so we never hit HTTP 413
+      const nextToSeed = optimisticNext.map((p) => (p.id === cleanId ? cleanProduct : p));
+      const { products: resolvedAll, failedError: seedImgError } = await resolveAllProductsStrict(
+        nextToSeed,
+        token,
+      );
+      if (seedImgError) {
+        // Still publish the edited product itself if another old local item had a bad image
+        const singleRes = await saveServerStoreConfigResult({ upsertProduct: cleanProduct }, token);
+        if (!singleRes.data) {
+          showToast(
+            `Saved locally only — ${singleRes.error || seedImgError}`,
+            6000,
+          );
+          return;
+        }
+        serverHasProductsRef.current = true;
+        finalList = Array.isArray(singleRes.data.products)
+          ? singleRes.data.products
+          : optimisticNext.map((p) => (p.id === cleanId ? cleanProduct : p));
+      } else {
+        const seedRes = await saveProductsSafely(resolvedAll, token);
+        if (!seedRes.data) {
+          showToast(
+            `Saved locally only — ${seedRes.error || 'could not sync to Cloudinary'}`,
+            6000,
+          );
+          return;
+        }
+        finalList = seedRes.data;
+      }
+    }
 
     setProducts(finalList);
     writeStoreConfigCache({ products: finalList, productsCleared: finalList.length === 0 });
-    showToast(
-      saved
-        ? isNew
-          ? 'Product added & published'
-          : 'Product saved & synced'
-        : `Saved locally only — ${saveResult.error || 'could not sync to Cloudinary'}`,
-      saved ? 3000 : 6000,
-    );
+    showToast(isNew ? 'Product added & published' : 'Product saved & synced');
   };
 
   const handleDeleteProduct = async (productId: string) => {
@@ -504,26 +634,57 @@ export default function AdminApp() {
     });
 
     const token = await getAdminIdToken();
-    const saveResult = await saveServerStoreConfigResult(
-      serverHasProductsRef.current
-        ? { deleteProductId: productId }
-        : { products: optimisticNext, productsCleared: optimisticNext.length === 0 },
-      token,
-    );
-    const saved = saveResult.data;
-
-    if (saved) {
+    if (serverHasProductsRef.current) {
+      const saveResult = await saveServerStoreConfigResult({ deleteProductId: productId }, token);
+      if (!saveResult.data) {
+        showToast(
+          `Deleted locally only — ${saveResult.error || 'could not sync to Cloudinary'}`,
+          6000,
+        );
+        return;
+      }
       serverHasProductsRef.current = true;
+      const finalList = Array.isArray(saveResult.data.products)
+        ? saveResult.data.products
+        : optimisticNext;
+      setProducts(finalList);
+      writeStoreConfigCache({ products: finalList, productsCleared: finalList.length === 0 });
+      showToast('Product deleted');
+      return;
     }
-    const finalList = Array.isArray(saved?.products) ? saved.products : optimisticNext;
-    setProducts(finalList);
-    writeStoreConfigCache({ products: finalList, productsCleared: finalList.length === 0 });
-    showToast(
-      saved
-        ? 'Product deleted'
-        : `Deleted locally only — ${saveResult.error || 'could not sync to Cloudinary'}`,
-      saved ? 3000 : 6000,
-    );
+
+    // Even before serverHasProductsRef is set, upload any base64 images first instead of triggering HTTP 413
+    const { products: resolved, failedError } = await resolveAllProductsStrict(optimisticNext, token);
+    if (failedError) {
+      const fallbackDel = await saveServerStoreConfigResult({ deleteProductId: productId }, token);
+      if (!fallbackDel.data) {
+        showToast(`Deleted locally only — ${fallbackDel.error || failedError}`, 6000);
+        return;
+      }
+      serverHasProductsRef.current = true;
+      const finalList = Array.isArray(fallbackDel.data.products)
+        ? fallbackDel.data.products
+        : optimisticNext;
+      setProducts(finalList);
+      writeStoreConfigCache({ products: finalList, productsCleared: finalList.length === 0 });
+      showToast('Product deleted');
+      return;
+    }
+
+    const saveResult = await saveProductsSafely(resolved, token);
+    if (!saveResult.data) {
+      showToast(
+        `Deleted locally only — ${saveResult.error || 'could not sync to Cloudinary'}`,
+        6000,
+      );
+      return;
+    }
+    setProducts(saveResult.data);
+    writeStoreConfigCache({
+      products: saveResult.data,
+      productsCleared: saveResult.data.length === 0,
+    });
+    showToast('Product deleted');
   };
 
   const handleSaveProducts = async (next: Product[]) => {
@@ -539,20 +700,25 @@ export default function AdminApp() {
     writeStoreConfigCache({ banners: next, bannersCleared: next.length === 0 });
 
     const token = await getAdminIdToken();
-    const resolved = await Promise.all(
-      next.map(async (slide) => {
-        const safeImg = slide.image
-          ? slide.image.startsWith('data:image/')
-            ? (await uploadImageToServer(slide.image, slide.title, token, 'banners')) || slide.image
-            : slide.image
-          : '';
-        return {
-          ...slide,
-          id: sanitizeFirestoreId(slide.id, 'slide'),
-          image: safeImg,
-        };
-      }),
-    );
+    const resolved: HeroSlide[] = [];
+    let failedError: string | undefined;
+    for (const slide of next) {
+      if (!slide.image) {
+        resolved.push({ ...slide, id: sanitizeFirestoreId(slide.id, 'slide'), image: '' });
+        continue;
+      }
+      const res = await resolveUploadedImageUrlStrict(slide.image, slide.title, token, 'banners');
+      if (res.isDataUrlRemaining) {
+        failedError = failedError || res.error;
+        resolved.push({ ...slide, id: sanitizeFirestoreId(slide.id, 'slide'), image: '' });
+      } else {
+        resolved.push({ ...slide, id: sanitizeFirestoreId(slide.id, 'slide'), image: res.url });
+      }
+    }
+    if (failedError) {
+      showToast(`Saved locally only — ${failedError}`, 6000);
+      return;
+    }
 
     const saveResult = await saveServerStoreConfigResult(
       { banners: resolved, bannersCleared: resolved.length === 0 },
@@ -606,26 +772,34 @@ export default function AdminApp() {
     writeStoreConfigCache({ media: next, mediaCleared: next.length === 0 });
 
     const token = await getAdminIdToken();
-    const hasDataUrl = next.some((a) => a.url.trim().startsWith('data:image/'));
-    const resolved = hasDataUrl
-      ? await Promise.all(
-          next.map(async (asset) => {
-            const cleanUrl = asset.url.trim();
-            const uploadedUrl = cleanUrl.startsWith('data:image/')
-              ? await resolveUploadedImageUrl(cleanUrl, asset.label)
-              : cleanUrl;
-            return {
+    const resolved: MediaAsset[] = [];
+    let failedError: string | undefined;
+    for (let i = 0; i < next.length; i += 3) {
+      const batch = next.slice(i, i + 3);
+      const batchResults = await Promise.all(
+        batch.map(async (asset) => {
+          const res = await resolveUploadedImageUrlStrict(asset.url, asset.label, token, 'library');
+          if (res.isDataUrlRemaining) {
+            return { asset: null, error: res.error };
+          }
+          return {
+            asset: {
               ...asset,
               id: sanitizeFirestoreId(asset.id, 'img'),
-              url: uploadedUrl,
-            };
-          }),
-        )
-      : next.map((asset) => ({
-          ...asset,
-          id: sanitizeFirestoreId(asset.id, 'img'),
-          url: asset.url.trim(),
-        }));
+              url: res.url,
+            },
+          };
+        }),
+      );
+      for (const r of batchResults) {
+        if (r.asset && r.asset.url) resolved.push(r.asset);
+        else if (!failedError && r.error) failedError = r.error;
+      }
+    }
+    if (failedError) {
+      showToast(`Saved locally only — ${failedError}`, 6000);
+      return;
+    }
 
     const saveResult = await saveServerStoreConfigResult(
       { media: resolved, mediaCleared: resolved.length === 0 },
@@ -679,8 +853,16 @@ export default function AdminApp() {
     if (existing) return existing.url;
 
     const safeUrl = cleanUrl.startsWith('data:image/')
-      ? await recompressDataUrl(cleanUrl, 1200, 0.82, 950000)
+      ? await recompressDataUrl(cleanUrl, 1200, 0.8, 620000)
       : cleanUrl;
+
+    const token = await getAdminIdToken();
+    const label = (asset.label.trim() || 'Uploaded Image').slice(0, 120);
+    const category = asset.category || 'Banners';
+
+    // Upload image bytes to /api/uploads first so POST /api/media only carries a tiny HTTPS URL
+    const uploaded = await resolveUploadedImageUrlStrict(safeUrl, label, token, 'library');
+    const targetUrl = uploaded.isDataUrlRemaining ? safeUrl : uploaded.url;
 
     const tempId = sanitizeFirestoreId(
       `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -688,21 +870,25 @@ export default function AdminApp() {
     );
     const optimisticAsset: MediaAsset = {
       id: tempId,
-      label: (asset.label.trim() || 'Uploaded Image').slice(0, 120),
-      url: safeUrl,
-      category: asset.category || 'Banners',
+      label,
+      url: targetUrl,
+      category,
       createdAtMs: Date.now(),
     };
     const optimisticNext = [optimisticAsset, ...mediaLibrary];
     setMediaLibrary(optimisticNext);
     writeStoreConfigCache({ media: optimisticNext, mediaCleared: false });
 
-    const token = await getAdminIdToken();
+    if (uploaded.isDataUrlRemaining) {
+      showToast(`Image saved locally only — ${uploaded.error || 'upload failed'}`, 6000);
+      return safeUrl;
+    }
+
     const serverRes = await addServerMediaAsset(
       {
-        label: optimisticAsset.label,
-        url: safeUrl,
-        category: optimisticAsset.category,
+        label,
+        url: targetUrl,
+        category,
       },
       token,
     );
@@ -716,11 +902,11 @@ export default function AdminApp() {
           ? 'Image uploaded to Cloudinary'
           : 'Image uploaded to storefront library',
       );
-      return serverRes.asset.url || safeUrl;
+      return serverRes.asset.url || targetUrl;
     }
 
-    showToast('Image added to library (saved on this browser)');
-    return safeUrl;
+    showToast('Image uploaded to Cloudinary (library sync retry pending)', 4500);
+    return targetUrl;
   };
 
   const handleDeleteMediaAsset = async (id: string) => {
