@@ -177,7 +177,7 @@ export default defineConfig(() => {
           globIgnores: ['**/assets/aistudio/**', 'admin/**', 'downloads/**'],
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/admin/, /^\/downloads\//],
+          navigateFallbackDenylist: [/^\/admin/, /^\/downloads\//, /^\/api/],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

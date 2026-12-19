@@ -66,10 +66,16 @@ export async function fetchServerStoreConfig(): Promise<StoreConfigCache | null>
   }
 }
 
-export async function saveServerStoreConfig(
+export interface SaveStoreConfigResult {
+  data: StoreConfigCache | null;
+  error?: string;
+  status?: number;
+}
+
+export async function saveServerStoreConfigResult(
   patch: StoreConfigPatch,
   idToken?: string,
-): Promise<StoreConfigCache | null> {
+): Promise<SaveStoreConfigResult> {
   try {
     const headers = await authHeaders(idToken);
     const body = JSON.stringify(patch);
@@ -85,11 +91,34 @@ export async function saveServerStoreConfig(
         15000,
       );
     }
-    if (!res.ok) return null;
-    return (await res.json()) as StoreConfigCache;
+    if (!res.ok) {
+      let errorMsg: string | undefined;
+      try {
+        const errBody = (await res.json()) as { error?: string };
+        if (typeof errBody?.error === 'string' && errBody.error.trim()) {
+          errorMsg = errBody.error.trim();
+        }
+      } catch {
+        // Ignore JSON parse failure on error body
+      }
+      return {
+        data: null,
+        status: res.status,
+        error: errorMsg || `Server rejected save (HTTP ${res.status}).`,
+      };
+    }
+    return { data: (await res.json()) as StoreConfigCache, status: res.status };
   } catch {
-    return null;
+    return { data: null, error: 'Network error while saving to server.' };
   }
+}
+
+export async function saveServerStoreConfig(
+  patch: StoreConfigPatch,
+  idToken?: string,
+): Promise<StoreConfigCache | null> {
+  const result = await saveServerStoreConfigResult(patch, idToken);
+  return result.data;
 }
 
 export async function uploadImageToServer(

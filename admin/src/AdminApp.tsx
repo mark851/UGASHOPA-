@@ -41,7 +41,7 @@ import {
   deleteServerMediaAsset,
   fetchImageStorageStatus,
   fetchServerStoreConfig,
-  saveServerStoreConfig,
+  saveServerStoreConfigResult,
   syncCloudinaryLibrary,
   uploadImageToServer,
 } from './lib/mediaApi';
@@ -113,11 +113,11 @@ export default function AdminApp() {
   const serverHasBannersRef = useRef(false);
   const serverHasMediaRef = useRef(false);
 
-  const showToast = (msg: string) => {
+  const showToast = (msg: string, durationMs = 3000) => {
     setToastMsg(msg);
     window.setTimeout(() => {
       setToastMsg((prev) => (prev === msg ? '' : prev));
-    }, 3000);
+    }, durationMs);
   };
 
   const getAdminIdToken = async (): Promise<string | undefined> => {
@@ -171,7 +171,21 @@ export default function AdminApp() {
             serverState.vouchers !== undefined ||
             serverState.settings !== undefined),
       );
-      const source = hasServer ? { ...localMerged, ...serverState } : localMerged;
+      const source = hasServer
+        ? {
+            ...localMerged,
+            ...serverState,
+            ...(serverState?.products !== undefined || serverState?.productsCleared
+              ? { productsCleared: Boolean(serverState.productsCleared) }
+              : {}),
+            ...(serverState?.banners !== undefined || serverState?.bannersCleared
+              ? { bannersCleared: Boolean(serverState.bannersCleared) }
+              : {}),
+            ...(serverState?.media !== undefined || serverState?.mediaCleared
+              ? { mediaCleared: Boolean(serverState.mediaCleared) }
+              : {}),
+          }
+        : localMerged;
 
       const nextBanners = source.bannersCleared
         ? []
@@ -412,10 +426,11 @@ export default function AdminApp() {
           id: sanitizeFirestoreId(item.id, 'prod'),
         }));
 
-    const saved = await saveServerStoreConfig(
+    const saveResult = await saveServerStoreConfigResult(
       { products: resolved, productsCleared: resolved.length === 0 },
       token,
     );
+    const saved = saveResult.data;
     if (saved) {
       serverHasProductsRef.current = true;
     }
@@ -423,7 +438,12 @@ export default function AdminApp() {
 
     setProducts(finalList);
     writeStoreConfigCache({ products: finalList, productsCleared: finalList.length === 0 });
-    showToast(saved ? successMsg : `${successMsg} (saved on this browser)`);
+    showToast(
+      saved
+        ? successMsg
+        : `Saved locally only — ${saveResult.error || 'could not sync to Cloudinary'}`,
+      saved ? 3000 : 6000,
+    );
   };
 
   const handleUpsertProduct = async (product: Product, isNew = false) => {
@@ -444,7 +464,7 @@ export default function AdminApp() {
     const token = await getAdminIdToken();
     const cleanProduct = await resolveProductImages(optimisticProduct, token);
 
-    const saved = await saveServerStoreConfig(
+    const saveResult = await saveServerStoreConfigResult(
       serverHasProductsRef.current
         ? { upsertProduct: cleanProduct }
         : {
@@ -453,6 +473,7 @@ export default function AdminApp() {
           },
       token,
     );
+    const saved = saveResult.data;
 
     if (saved) {
       serverHasProductsRef.current = true;
@@ -468,7 +489,8 @@ export default function AdminApp() {
         ? isNew
           ? 'Product added & published'
           : 'Product saved & synced'
-        : 'Product saved on this browser',
+        : `Saved locally only — ${saveResult.error || 'could not sync to Cloudinary'}`,
+      saved ? 3000 : 6000,
     );
   };
 
@@ -482,12 +504,13 @@ export default function AdminApp() {
     });
 
     const token = await getAdminIdToken();
-    const saved = await saveServerStoreConfig(
+    const saveResult = await saveServerStoreConfigResult(
       serverHasProductsRef.current
         ? { deleteProductId: productId }
         : { products: optimisticNext, productsCleared: optimisticNext.length === 0 },
       token,
     );
+    const saved = saveResult.data;
 
     if (saved) {
       serverHasProductsRef.current = true;
@@ -495,7 +518,12 @@ export default function AdminApp() {
     const finalList = Array.isArray(saved?.products) ? saved.products : optimisticNext;
     setProducts(finalList);
     writeStoreConfigCache({ products: finalList, productsCleared: finalList.length === 0 });
-    showToast(saved ? 'Product deleted' : 'Product deleted on this browser');
+    showToast(
+      saved
+        ? 'Product deleted'
+        : `Deleted locally only — ${saveResult.error || 'could not sync to Cloudinary'}`,
+      saved ? 3000 : 6000,
+    );
   };
 
   const handleSaveProducts = async (next: Product[]) => {
@@ -526,10 +554,11 @@ export default function AdminApp() {
       }),
     );
 
-    const saved = await saveServerStoreConfig(
+    const saveResult = await saveServerStoreConfigResult(
       { banners: resolved, bannersCleared: resolved.length === 0 },
       token,
     );
+    const saved = saveResult.data;
     if (saved) {
       serverHasBannersRef.current = true;
     }
@@ -537,7 +566,12 @@ export default function AdminApp() {
 
     setBannerSlides(finalList);
     writeStoreConfigCache({ banners: finalList, bannersCleared: finalList.length === 0 });
-    showToast(saved ? successMsg : `${successMsg} (saved on this browser)`);
+    showToast(
+      saved
+        ? successMsg
+        : `Saved locally only — ${saveResult.error || 'could not sync to Cloudinary'}`,
+      saved ? 3000 : 6000,
+    );
   };
 
   const handleSaveSlides = async (next: HeroSlide[]) => {
@@ -552,13 +586,19 @@ export default function AdminApp() {
     setVouchers(next);
     writeStoreConfigCache({ vouchers: next });
     const token = await getAdminIdToken();
-    const saved = await saveServerStoreConfig({ vouchers: next }, token);
+    const saveResult = await saveServerStoreConfigResult({ vouchers: next }, token);
+    const saved = saveResult.data;
     const finalList = Array.isArray(saved?.vouchers)
       ? saved.vouchers.filter((v) => v.discountType === 'percent')
       : next;
     setVouchers(finalList);
     writeStoreConfigCache({ vouchers: finalList });
-    showToast(saved ? 'Vouchers updated' : 'Vouchers saved on this browser');
+    showToast(
+      saved
+        ? 'Vouchers updated'
+        : `Saved locally only — ${saveResult.error || 'could not sync to Cloudinary'}`,
+      saved ? 3000 : 6000,
+    );
   };
 
   const syncMedia = async (next: MediaAsset[], successMsg: string) => {
@@ -587,10 +627,11 @@ export default function AdminApp() {
           url: asset.url.trim(),
         }));
 
-    const saved = await saveServerStoreConfig(
+    const saveResult = await saveServerStoreConfigResult(
       { media: resolved, mediaCleared: resolved.length === 0 },
       token,
     );
+    const saved = saveResult.data;
     if (saved) {
       serverHasMediaRef.current = true;
     }
@@ -598,7 +639,12 @@ export default function AdminApp() {
 
     setMediaLibrary(finalList);
     writeStoreConfigCache({ media: finalList, mediaCleared: finalList.length === 0 });
-    showToast(saved ? successMsg : `${successMsg} (saved on this browser)`);
+    showToast(
+      saved
+        ? successMsg
+        : `Saved locally only — ${saveResult.error || 'could not sync to Cloudinary'}`,
+      saved ? 3000 : 6000,
+    );
   };
 
   const handleSaveMediaLibrary = async (next: MediaAsset[]) => {
@@ -722,11 +768,17 @@ export default function AdminApp() {
     setStoreSettings(next);
     writeStoreConfigCache({ settings: next });
     const token = await getAdminIdToken();
-    const saved = await saveServerStoreConfig({ settings: next }, token);
+    const saveResult = await saveServerStoreConfigResult({ settings: next }, token);
+    const saved = saveResult.data;
     const finalSettings = saved?.settings ? { ...DEFAULT_SETTINGS, ...saved.settings } : next;
     setStoreSettings(finalSettings);
     writeStoreConfigCache({ settings: finalSettings });
-    showToast(saved ? 'Store settings saved' : 'Store settings saved on this browser');
+    showToast(
+      saved
+        ? 'Store settings saved'
+        : `Saved locally only — ${saveResult.error || 'could not sync to Cloudinary'}`,
+      saved ? 3000 : 6000,
+    );
   };
 
   // --- Client Seller Listing Moderation (Firestore records, optimistic updates for instant feel!) ---

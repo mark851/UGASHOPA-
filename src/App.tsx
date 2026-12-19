@@ -307,7 +307,21 @@ export default function App() {
         }
 
         const localMerged = includeIdb ? { ...(initialCache || {}), ...(idbCache || {}) } : {};
-        const source = hasServer ? { ...localMerged, ...serverState } : localMerged;
+        const source = hasServer
+          ? {
+              ...localMerged,
+              ...serverState,
+              ...(serverState?.products !== undefined || serverState?.productsCleared
+                ? { productsCleared: Boolean(serverState.productsCleared) }
+                : {}),
+              ...(serverState?.banners !== undefined || serverState?.bannersCleared
+                ? { bannersCleared: Boolean(serverState.bannersCleared) }
+                : {}),
+              ...(serverState?.media !== undefined || serverState?.mediaCleared
+                ? { mediaCleared: Boolean(serverState.mediaCleared) }
+                : {}),
+            }
+          : localMerged;
         if (!includeIdb && !hasServer) return;
 
         const nextBanners = source.bannersCleared
