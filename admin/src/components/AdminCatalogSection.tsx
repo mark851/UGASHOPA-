@@ -20,8 +20,10 @@ interface AdminCatalogSectionProps {
   products: Product[];
   mediaLibrary: MediaAsset[];
   onSaveProducts: (next: Product[]) => Promise<void>;
+  onUpsertProduct?: (product: Product, isNew?: boolean) => Promise<void>;
+  onDeleteProduct?: (productId: string) => Promise<void>;
   onResetCatalog: () => Promise<void>;
-  onAddMediaAsset: (asset: Omit<MediaAsset, 'id' | 'createdAtMs'>) => Promise<void>;
+  onAddMediaAsset: (asset: Omit<MediaAsset, 'id' | 'createdAtMs'>) => Promise<string | void>;
   onDeleteMediaAsset: (id: string) => Promise<void>;
   onClearMediaLibrary: () => Promise<void>;
 }
@@ -35,6 +37,8 @@ export const AdminCatalogSection: React.FC<AdminCatalogSectionProps> = ({
   products,
   mediaLibrary,
   onSaveProducts,
+  onUpsertProduct,
+  onDeleteProduct,
   onResetCatalog,
   onAddMediaAsset,
   onDeleteMediaAsset,
@@ -64,25 +68,36 @@ export const AdminCatalogSection: React.FC<AdminCatalogSectionProps> = ({
     productId: string,
     field: 'isFlashSale' | 'isOfficialStore' | 'isExpress',
   ) => {
-    const next = products.map((p) =>
-      p.id === productId ? { ...p, [field]: !p[field] } : p,
-    );
-    await onSaveProducts(next);
+    const target = products.find((p) => p.id === productId);
+    if (!target) return;
+    const updated: Product = { ...target, [field]: !target[field] };
+    if (onUpsertProduct) {
+      await onUpsertProduct(updated, false);
+      return;
+    }
+    await onSaveProducts(products.map((p) => (p.id === productId ? updated : p)));
   };
 
   const handleAdjustStock = async (productId: string, delta: number) => {
-    const next = products.map((p) => {
-      if (p.id !== productId) return p;
-      const stock = Math.max(0, p.stock + delta);
-      return { ...p, stock, initialStock: Math.max(p.initialStock, stock) };
-    });
-    await onSaveProducts(next);
+    const target = products.find((p) => p.id === productId);
+    if (!target) return;
+    const stock = Math.max(0, target.stock + delta);
+    const updated: Product = { ...target, stock, initialStock: Math.max(target.initialStock, stock) };
+    if (onUpsertProduct) {
+      await onUpsertProduct(updated, false);
+      return;
+    }
+    await onSaveProducts(products.map((p) => (p.id === productId ? updated : p)));
   };
 
   const handleDeleteProduct = async (productId: string) => {
     if (deletingProductId) return;
     setDeletingProductId(productId);
     try {
+      if (onDeleteProduct) {
+        await onDeleteProduct(productId);
+        return;
+      }
       const next = products.filter((p) => p.id !== productId);
       await onSaveProducts(next);
     } finally {
@@ -132,10 +147,14 @@ export const AdminCatalogSection: React.FC<AdminCatalogSectionProps> = ({
         images: gallery,
         initialStock: Math.max(editingProduct.initialStock, editingProduct.stock),
       };
-      const next = isNew
-        ? [finalProduct, ...products]
-        : products.map((p) => (p.id === finalProduct.id ? finalProduct : p));
-      await onSaveProducts(next);
+      if (onUpsertProduct) {
+        await onUpsertProduct(finalProduct, isNew);
+      } else {
+        const next = isNew
+          ? [finalProduct, ...products]
+          : products.map((p) => (p.id === finalProduct.id ? finalProduct : p));
+        await onSaveProducts(next);
+      }
       setEditingProduct(null);
     } finally {
       setSaving(false);
@@ -179,12 +198,16 @@ export const AdminCatalogSection: React.FC<AdminCatalogSectionProps> = ({
     const uploadedUrls: string[] = [];
     for (const file of files) {
       const url = await compressImageFile(file, 1080, 0.8, 220000);
-      uploadedUrls.push(url);
       const label =
         editingProduct.name.trim() ||
         file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 48) ||
         'Product Image';
-      await onAddMediaAsset({ label, url, category: editingProduct.category || 'Clothes' });
+      const persistedUrl = await onAddMediaAsset({
+        label,
+        url,
+        category: editingProduct.category || 'Clothes',
+      });
+      uploadedUrls.push(typeof persistedUrl === 'string' && persistedUrl ? persistedUrl : url);
     }
     handleAddProductImages(uploadedUrls);
     e.target.value = '';
@@ -615,12 +638,14 @@ export const AdminCatalogSection: React.FC<AdminCatalogSectionProps> = ({
                     onClick={async () => {
                       const clean = newImageUrlInput.trim();
                       if (!clean) return;
-                      handleAddProductImages([clean]);
-                      await onAddMediaAsset({
+                      const persistedUrl = await onAddMediaAsset({
                         label: editingProduct.name.trim() || 'Product URL',
                         url: clean,
                         category: editingProduct.category || 'Clothes',
                       });
+                      handleAddProductImages([
+                        typeof persistedUrl === 'string' && persistedUrl ? persistedUrl : clean,
+                      ]);
                       setNewImageUrlInput('');
                     }}
                     className="h-8 px-3 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded cursor-pointer whitespace-nowrap"

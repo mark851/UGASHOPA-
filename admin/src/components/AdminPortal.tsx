@@ -73,6 +73,8 @@ interface AdminPortalProps {
   onExitToStorefront: () => void;
   onUpdateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
   onSaveProducts: (next: Product[]) => Promise<void>;
+  onUpsertProduct?: (product: Product, isNew?: boolean) => Promise<void>;
+  onDeleteProduct?: (productId: string) => Promise<void>;
   onResetCatalog: () => Promise<void>;
   onUpdateSellerListingStatus: (
     listingId: string,
@@ -88,7 +90,7 @@ interface AdminPortalProps {
   onSaveMediaLibrary: (next: MediaAsset[]) => Promise<void>;
   onResetMediaLibrary: () => Promise<void>;
   onClearMediaLibrary: () => Promise<void>;
-  onAddMediaAsset: (asset: Omit<MediaAsset, 'id' | 'createdAtMs'>) => Promise<void>;
+  onAddMediaAsset: (asset: Omit<MediaAsset, 'id' | 'createdAtMs'>) => Promise<string | void>;
   onDeleteMediaAsset: (id: string) => Promise<void>;
   onSyncCloudinary: () => Promise<void>;
   cloudinaryConfigured: boolean | null;
@@ -112,6 +114,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   onExitToStorefront,
   onUpdateOrderStatus,
   onSaveProducts,
+  onUpsertProduct,
+  onDeleteProduct,
   onResetCatalog,
   onUpdateSellerListingStatus,
   onBulkApprovePending,
@@ -159,12 +163,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   };
 
   const handleQuickRestock = async (productId: string, addQty: number) => {
-    const next = products.map((p) =>
-      p.id === productId
-        ? { ...p, stock: p.stock + addQty, initialStock: Math.max(p.initialStock, p.stock + addQty) }
-        : p,
-    );
-    await onSaveProducts(next);
+    const target = products.find((p) => p.id === productId);
+    if (!target) return;
+    const updated: Product = {
+      ...target,
+      stock: target.stock + addQty,
+      initialStock: Math.max(target.initialStock, target.stock + addQty),
+    };
+    if (onUpsertProduct) {
+      await onUpsertProduct(updated, false);
+      return;
+    }
+    await onSaveProducts(products.map((p) => (p.id === productId ? updated : p)));
   };
 
   // Auth Gate — Strict Admin Separation
@@ -444,6 +454,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               products={products}
               mediaLibrary={mediaLibrary}
               onSaveProducts={onSaveProducts}
+              onUpsertProduct={onUpsertProduct}
+              onDeleteProduct={onDeleteProduct}
               onResetCatalog={onResetCatalog}
               onAddMediaAsset={onAddMediaAsset}
               onDeleteMediaAsset={onDeleteMediaAsset}

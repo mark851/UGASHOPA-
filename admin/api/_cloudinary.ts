@@ -294,11 +294,78 @@ function getConfigPublicId(cfg: CloudinaryConfig): string {
   return `${cfg.folder}/config/${CONFIG_RAW_ID}`;
 }
 
+interface RawConfigCache {
+  publicId: string;
+  version: number;
+  state: StoreState;
+}
+let rawConfigCache: RawConfigCache | null = null;
+
+export async function runWithTimeout<T>(promise: Promise<T>, timeoutMs = 1500): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function readStoreStateFromCloudinary(cfg: CloudinaryConfig): Promise<StoreState> {
   const publicId = getConfigPublicId(cfg);
-  const url = `https://res.cloudinary.com/${encodeURIComponent(cfg.cloudName)}/raw/upload/${publicId}?t=${Date.now()}`;
+  const basic = Buffer.from(`${cfg.apiKey}:${cfg.apiSecret}`).toString('base64');
+
+  // Query Cloudinary Admin API for the exact latest version to bypass stale raw CDN caches
   try {
-    const res = await fetch(url, { cache: 'no-store' });
+    const metaRes = await fetch(
+      `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/resources/raw/upload/${publicId}`,
+      {
+        headers: { Authorization: `Basic ${basic}` },
+        cache: 'no-store',
+      },
+    );
+    if (metaRes.status === 404) {
+      rawConfigCache = null;
+      return {};
+    }
+    if (metaRes.ok) {
+      const meta = (await metaRes.json()) as { version?: number; secure_url?: string };
+      const version = typeof meta.version === 'number' ? meta.version : 0;
+      if (
+        rawConfigCache &&
+        rawConfigCache.publicId === publicId &&
+        version > 0 &&
+        rawConfigCache.version === version
+      ) {
+        return rawConfigCache.state;
+      }
+      const versionedUrl =
+        meta.secure_url && meta.secure_url.startsWith('https://')
+          ? meta.secure_url
+          : `https://res.cloudinary.com/${encodeURIComponent(cfg.cloudName)}/raw/upload/${version > 0 ? `v${version}/` : ''}${publicId}`;
+      const dataRes = await fetch(versionedUrl, { cache: 'no-store' });
+      if (dataRes.ok) {
+        const data = await dataRes.json();
+        if (data && typeof data === 'object') {
+          const parsed = data as StoreState;
+          if (version > 0) {
+            rawConfigCache = { publicId, version, state: parsed };
+          }
+          return parsed;
+        }
+      }
+    }
+  } catch {
+    // Fall back to direct CDN fetch below
+  }
+
+  const fallbackUrl = `https://res.cloudinary.com/${encodeURIComponent(cfg.cloudName)}/raw/upload/${publicId}?t=${Date.now()}`;
+  try {
+    const res = await fetch(fallbackUrl, { cache: 'no-store' });
     if (res.status === 404) return {};
     if (!res.ok) return {};
     const data = await res.json();
@@ -314,6 +381,7 @@ export async function writeStoreStateToCloudinary(
 ): Promise<StoreState> {
   const stamped: StoreState = { ...next, updatedAtMs: Date.now() };
   const targetFolder = `${cfg.folder}/config`;
+  const publicId = getConfigPublicId(cfg);
   const timestamp = String(Math.floor(Date.now() / 1000));
   const signature = signCloudinaryParams(
     {
@@ -349,6 +417,16 @@ export async function writeStoreStateToCloudinary(
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(`Failed to save store config to Cloudinary (${res.status}): ${text.slice(0, 140)}`);
+  }
+  try {
+    const uploaded = (await res.json()) as { version?: number };
+    if (typeof uploaded.version === 'number' && uploaded.version > 0) {
+      rawConfigCache = { publicId, version: uploaded.version, state: stamped };
+    } else {
+      rawConfigCache = null;
+    }
+  } catch {
+    rawConfigCache = null;
   }
   return stamped;
 }

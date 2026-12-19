@@ -7,6 +7,7 @@ import {
   getCloudinaryConfig,
   readStoreStateFromCloudinary,
   requireAdmin,
+  runWithTimeout,
   sendJson,
   writeStoreStateToCloudinary,
 } from '../_cloudinary';
@@ -39,11 +40,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       cfg,
     );
     const refs = collectReferencedImageUrls(saved);
-    await Promise.allSettled(
-      removed
-        .filter((m) => !refs.has(m.url) && m.url.startsWith('https://res.cloudinary.com/'))
-        .map((m) => destroyCloudinaryAssetByUrl(m.url, cfg)),
+    const toDestroy = removed.filter(
+      (m) => !refs.has(m.url) && m.url.startsWith('https://res.cloudinary.com/'),
     );
+    if (toDestroy.length > 0) {
+      await runWithTimeout(
+        Promise.allSettled(toDestroy.map((m) => destroyCloudinaryAssetByUrl(m.url, cfg))),
+        1500,
+      );
+    }
     sendJson(res, 200, {
       ok: true,
       media: saved.media || [],

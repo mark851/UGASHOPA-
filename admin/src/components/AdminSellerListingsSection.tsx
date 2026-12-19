@@ -51,9 +51,11 @@ export const AdminSellerListingsSection: React.FC<AdminSellerListingsSectionProp
   const [inspectItem, setInspectItem] = useState<SellerListing | null>(null);
   const [inspectPhotoIdx, setInspectPhotoIdx] = useState(0);
   const [reviewNoteDraft, setReviewNoteDraft] = useState('');
+  const [rejectError, setRejectError] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
   const [modalBusy, setModalBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const rejectTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   const pendingCount = useMemo(
     () => listings.filter((l) => l.status === 'pending').length,
@@ -69,10 +71,17 @@ export const AdminSellerListingsSection: React.FC<AdminSellerListingsSectionProp
     e.target.value = '';
   };
 
-  const openInspectModal = (item: SellerListing) => {
+  const openInspectModal = (item: SellerListing, focusReject = false) => {
     setInspectItem(item);
     setInspectPhotoIdx(0);
     setReviewNoteDraft(item.reviewNote || '');
+    setRejectError('');
+    if (focusReject) {
+      window.setTimeout(() => {
+        rejectTextareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        rejectTextareaRef.current?.focus();
+      }, 80);
+    }
   };
 
   const handleBulkApprove = async () => {
@@ -86,12 +95,18 @@ export const AdminSellerListingsSection: React.FC<AdminSellerListingsSectionProp
 
   const handleModalStatus = async (status: SellerListingStatus) => {
     if (!inspectItem) return;
+    if (status === 'rejected' && !reviewNoteDraft.trim()) {
+      setRejectError('Please pick a preset or enter a short reason so the seller knows what to fix.');
+      rejectTextareaRef.current?.focus();
+      return;
+    }
+    setRejectError('');
     setModalBusy(true);
     try {
       await onUpdateStatus(
         inspectItem.id,
         status,
-        status === 'rejected' ? reviewNoteDraft : undefined,
+        status === 'rejected' ? reviewNoteDraft.trim() : undefined,
       );
       setInspectItem(null);
     } finally {
@@ -333,7 +348,7 @@ export const AdminSellerListingsSection: React.FC<AdminSellerListingsSectionProp
                   {item.status !== 'rejected' && (
                     <button
                       type="button"
-                      onClick={() => openInspectModal(item)}
+                      onClick={() => openInspectModal(item, true)}
                       className="px-3 py-1.5 border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold rounded cursor-pointer"
                     >
                       Reject
@@ -545,28 +560,46 @@ export const AdminSellerListingsSection: React.FC<AdminSellerListingsSectionProp
               {/* Admin Feedback / Reject Reason */}
               <div className="border-t border-slate-200 pt-4 space-y-2.5">
                 <label className="font-semibold text-slate-800 block">
-                  Review Feedback Note (sent to seller if rejected)
+                  Rejection Reason (required to reject — shown to the seller in My Listings)
                 </label>
                 <div className="flex flex-wrap gap-1.5">
                   {REJECT_PRESETS.map((preset) => (
                     <button
                       key={preset}
                       type="button"
-                      onClick={() => setReviewNoteDraft(preset)}
-                      className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-[11px] cursor-pointer"
+                      onClick={() => {
+                        setReviewNoteDraft(preset);
+                        setRejectError('');
+                      }}
+                      className={`px-2 py-1 rounded text-[11px] cursor-pointer ${
+                        reviewNoteDraft === preset
+                          ? 'bg-rose-100 text-rose-800 border border-rose-300 font-medium'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                      }`}
                     >
                       {preset}
                     </button>
                   ))}
                 </div>
                 <textarea
+                  ref={rejectTextareaRef}
                   rows={2}
                   maxLength={400}
                   value={reviewNoteDraft}
-                  onChange={(e) => setReviewNoteDraft(e.target.value)}
-                  placeholder="Optional explanation so the seller knows what to fix before resubmitting..."
-                  className="w-full p-2.5 border border-slate-200 rounded focus:outline-none focus:border-[#DC2626]"
+                  onChange={(e) => {
+                    setReviewNoteDraft(e.target.value);
+                    if (rejectError && e.target.value.trim()) setRejectError('');
+                  }}
+                  placeholder="Enter the reason for rejecting so the seller knows what to fix before resubmitting..."
+                  className={`w-full p-2.5 border rounded focus:outline-none ${
+                    rejectError
+                      ? 'border-rose-500 ring-1 ring-rose-300 focus:border-rose-600'
+                      : 'border-slate-200 focus:border-[#DC2626]'
+                  }`}
                 />
+                {rejectError && (
+                  <p className="text-[11px] font-medium text-rose-700">{rejectError}</p>
+                )}
               </div>
             </div>
 

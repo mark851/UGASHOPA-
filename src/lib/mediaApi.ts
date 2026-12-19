@@ -1,9 +1,14 @@
-import type { MediaAsset } from '../types';
+import type { MediaAsset, Product } from '../types';
 import type { StoreConfigCache } from './storeUtils';
 
 export interface ImageStorageStatus {
   configured: boolean;
   provider: 'cloudinary' | 'local';
+}
+
+export interface StoreConfigPatch extends Partial<StoreConfigCache> {
+  upsertProduct?: Product;
+  deleteProductId?: string;
 }
 
 async function authHeaders(idToken?: string): Promise<Record<string, string>> {
@@ -14,9 +19,27 @@ async function authHeaders(idToken?: string): Promise<Record<string, string>> {
   return headers;
 }
 
+async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  timeoutMs = 12000,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export async function fetchImageStorageStatus(): Promise<ImageStorageStatus | null> {
   try {
-    const res = await fetch('/api/cloudinary/status', { cache: 'no-store' });
+    const res = await fetchWithTimeout(
+      `/api/cloudinary/status?t=${Date.now()}`,
+      { cache: 'no-store' },
+      5000,
+    );
     if (!res.ok) return null;
     const data = (await res.json()) as Partial<ImageStorageStatus>;
     return {
@@ -30,7 +53,11 @@ export async function fetchImageStorageStatus(): Promise<ImageStorageStatus | nu
 
 export async function fetchServerStoreConfig(): Promise<StoreConfigCache | null> {
   try {
-    const res = await fetch('/api/store-config', { cache: 'no-store' });
+    const res = await fetchWithTimeout(
+      `/api/store-config?t=${Date.now()}`,
+      { cache: 'no-store' },
+      8000,
+    );
     if (!res.ok) return null;
     const data = await res.json();
     return data && typeof data === 'object' ? (data as StoreConfigCache) : null;
@@ -40,23 +67,23 @@ export async function fetchServerStoreConfig(): Promise<StoreConfigCache | null>
 }
 
 export async function saveServerStoreConfig(
-  patch: Partial<StoreConfigCache>,
+  patch: StoreConfigPatch,
   idToken?: string,
 ): Promise<StoreConfigCache | null> {
   try {
     const headers = await authHeaders(idToken);
     const body = JSON.stringify(patch);
-    let res = await fetch('/api/store-config', {
-      method: 'PUT',
-      headers,
-      body,
-    });
+    let res = await fetchWithTimeout(
+      '/api/store-config',
+      { method: 'PUT', headers, body },
+      15000,
+    );
     if (res.status === 405) {
-      res = await fetch('/api/store-config', {
-        method: 'POST',
-        headers,
-        body,
-      });
+      res = await fetchWithTimeout(
+        '/api/store-config',
+        { method: 'POST', headers, body },
+        15000,
+      );
     }
     if (!res.ok) return null;
     return (await res.json()) as StoreConfigCache;
@@ -70,14 +97,19 @@ export async function uploadImageToServer(
   filename?: string,
   idToken?: string,
   folder: 'library' | 'banners' | 'products' | 'sellers' = 'library',
+  timeoutMs = 15000,
 ): Promise<string | null> {
   if (!dataUrl.startsWith('data:image/')) return dataUrl;
   try {
-    const res = await fetch('/api/uploads', {
-      method: 'POST',
-      headers: await authHeaders(idToken),
-      body: JSON.stringify({ dataUrl, filename, folder }),
-    });
+    const res = await fetchWithTimeout(
+      '/api/uploads',
+      {
+        method: 'POST',
+        headers: await authHeaders(idToken),
+        body: JSON.stringify({ dataUrl, filename, folder }),
+      },
+      timeoutMs,
+    );
     if (!res.ok) return null;
     const data = (await res.json()) as { url?: string };
     return typeof data.url === 'string' && data.url ? data.url : null;
@@ -90,14 +122,19 @@ export async function uploadSellerImageToServer(
   dataUrl: string,
   filename?: string,
   idToken?: string,
+  timeoutMs = 6000,
 ): Promise<string | null> {
   if (!dataUrl.startsWith('data:image/')) return dataUrl;
   try {
-    const res = await fetch('/api/uploads/seller', {
-      method: 'POST',
-      headers: await authHeaders(idToken),
-      body: JSON.stringify({ dataUrl, filename }),
-    });
+    const res = await fetchWithTimeout(
+      '/api/uploads/seller',
+      {
+        method: 'POST',
+        headers: await authHeaders(idToken),
+        body: JSON.stringify({ dataUrl, filename }),
+      },
+      timeoutMs,
+    );
     if (!res.ok) return null;
     const data = (await res.json()) as { url?: string };
     return typeof data.url === 'string' && data.url ? data.url : null;
@@ -110,9 +147,11 @@ export async function syncCloudinaryLibrary(
   idToken?: string,
 ): Promise<{ ok: boolean; media?: MediaAsset[]; importedCount?: number; error?: string }> {
   try {
-    const res = await fetch('/api/cloudinary/resources', {
-      headers: await authHeaders(idToken),
-    });
+    const res = await fetchWithTimeout(
+      `/api/cloudinary/resources?t=${Date.now()}`,
+      { headers: await authHeaders(idToken), cache: 'no-store' },
+      15000,
+    );
     const data = (await res.json().catch(() => ({}))) as {
       media?: MediaAsset[];
       importedCount?: number;
@@ -136,11 +175,15 @@ export async function addServerMediaAsset(
   idToken?: string,
 ): Promise<{ asset: MediaAsset; media: MediaAsset[] } | null> {
   try {
-    const res = await fetch('/api/media', {
-      method: 'POST',
-      headers: await authHeaders(idToken),
-      body: JSON.stringify(asset),
-    });
+    const res = await fetchWithTimeout(
+      '/api/media',
+      {
+        method: 'POST',
+        headers: await authHeaders(idToken),
+        body: JSON.stringify(asset),
+      },
+      15000,
+    );
     if (!res.ok) return null;
     return (await res.json()) as { asset: MediaAsset; media: MediaAsset[] };
   } catch {
@@ -155,16 +198,17 @@ export async function deleteServerMediaAsset(
   try {
     const headers = await authHeaders(idToken);
     const url = `/api/media/${encodeURIComponent(id)}`;
-    let res = await fetch(url, {
-      method: 'DELETE',
-      headers,
-    });
+    let res = await fetchWithTimeout(url, { method: 'DELETE', headers }, 12000);
     if (res.status === 405) {
-      res = await fetch(url, {
-        method: 'POST',
-        headers: { ...headers, 'X-HTTP-Method-Override': 'DELETE' },
-        body: JSON.stringify({ _method: 'DELETE' }),
-      });
+      res = await fetchWithTimeout(
+        url,
+        {
+          method: 'POST',
+          headers: { ...headers, 'X-HTTP-Method-Override': 'DELETE' },
+          body: JSON.stringify({ _method: 'DELETE' }),
+        },
+        12000,
+      );
     }
     if (!res.ok) return null;
     return (await res.json()) as { media: MediaAsset[]; mediaCleared: boolean };
@@ -176,16 +220,17 @@ export async function deleteServerMediaAsset(
 export async function clearServerMediaLibrary(idToken?: string): Promise<boolean> {
   try {
     const headers = await authHeaders(idToken);
-    let res = await fetch('/api/media', {
-      method: 'DELETE',
-      headers,
-    });
+    let res = await fetchWithTimeout('/api/media', { method: 'DELETE', headers }, 12000);
     if (res.status === 405) {
-      res = await fetch('/api/media', {
-        method: 'POST',
-        headers: { ...headers, 'X-HTTP-Method-Override': 'DELETE' },
-        body: JSON.stringify({ _method: 'DELETE' }),
-      });
+      res = await fetchWithTimeout(
+        '/api/media',
+        {
+          method: 'POST',
+          headers: { ...headers, 'X-HTTP-Method-Override': 'DELETE' },
+          body: JSON.stringify({ _method: 'DELETE' }),
+        },
+        12000,
+      );
     }
     return res.ok;
   } catch {

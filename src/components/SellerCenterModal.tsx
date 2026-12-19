@@ -180,7 +180,7 @@ async function compressListingImage(file: File): Promise<string> {
           if (!ctx) break;
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
           output = canvas.toDataURL('image/jpeg', step.quality);
-          if (output.length <= 155000) break;
+          if (output.length <= 140000) break;
         }
         resolve(output);
       };
@@ -435,7 +435,7 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
     }
 
     const totalEncodedSize = cleanGallery.reduce((sum, u) => sum + u.length, 0);
-    if (totalEncodedSize > 850000) {
+    if (totalEncodedSize > 800000) {
       setErrorMsg('Combined photo size is too large. Please keep 1–4 photos or remove one.');
       return;
     }

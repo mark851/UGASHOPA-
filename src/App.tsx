@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   collection,
@@ -53,7 +53,11 @@ import {
   testConnection,
 } from './lib/firebase';
 import { readLocalStoreConfig, subscribeStoreConfigUpdates } from './lib/localStoreDb';
-import { fetchServerStoreConfig, uploadSellerImageToServer } from './lib/mediaApi';
+import {
+  fetchImageStorageStatus,
+  fetchServerStoreConfig,
+  uploadSellerImageToServer,
+} from './lib/mediaApi';
 import {
   DEFAULT_SETTINGS,
   parseSellerListingDoc,
@@ -173,6 +177,8 @@ export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [sellerCenterOpen, setSellerCenterOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
+  const cloudinaryConfiguredRef = useRef<boolean | null>(null);
+  const lastServerUpdatedRef = useRef<number>(0);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -260,82 +266,131 @@ export default function App() {
       applyConfigPatch(patch);
     });
 
-    const loadStorefront = async () => {
-      const [idbCache, serverState] = await Promise.all([
-        readLocalStoreConfig(),
-        fetchServerStoreConfig(),
-      ]);
-      if (!active) return;
+    let inFlight = false;
 
-      const localMerged = { ...(initialCache || {}), ...(idbCache || {}) };
-      const hasServer = Boolean(
-        serverState &&
-          (serverState.banners !== undefined ||
-            serverState.bannersCleared ||
-            serverState.products !== undefined ||
-            serverState.productsCleared ||
-            serverState.media !== undefined ||
-            serverState.mediaCleared ||
-            serverState.vouchers !== undefined ||
-            serverState.settings !== undefined),
-      );
-      const source = hasServer ? { ...localMerged, ...serverState } : localMerged;
+    const loadStorefront = async (includeIdb = false) => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const [idbCache, serverState] = await Promise.all([
+          includeIdb ? readLocalStoreConfig() : Promise.resolve(null),
+          fetchServerStoreConfig(),
+        ]);
+        if (!active) return;
 
-      const nextBanners = source.bannersCleared
-        ? []
-        : Array.isArray(source.banners) && source.banners.length > 0
-          ? source.banners
-          : HERO_SLIDES;
+        const hasServer = Boolean(
+          serverState &&
+            (serverState.banners !== undefined ||
+              serverState.bannersCleared ||
+              serverState.products !== undefined ||
+              serverState.productsCleared ||
+              serverState.media !== undefined ||
+              serverState.mediaCleared ||
+              serverState.vouchers !== undefined ||
+              serverState.settings !== undefined),
+        );
 
-      const nextProducts = source.productsCleared
-        ? []
-        : Array.isArray(source.products) && source.products.length > 0
-          ? source.products
-          : PRODUCTS;
+        // Skip redundant re-renders during background polling if server state timestamp is unchanged
+        if (
+          !includeIdb &&
+          hasServer &&
+          serverState &&
+          typeof serverState.updatedAtMs === 'number' &&
+          serverState.updatedAtMs > 0 &&
+          serverState.updatedAtMs === lastServerUpdatedRef.current
+        ) {
+          return;
+        }
 
-      const nextMedia = source.mediaCleared
-        ? []
-        : Array.isArray(source.media) && source.media.length > 0
-          ? source.media
-          : DEFAULT_MEDIA_LIBRARY;
+        if (hasServer && serverState && typeof serverState.updatedAtMs === 'number') {
+          lastServerUpdatedRef.current = serverState.updatedAtMs;
+        }
 
-      setBannerSlides(nextBanners);
-      setProducts(nextProducts);
-      setMediaLibrary(nextMedia);
+        const localMerged = includeIdb ? { ...(initialCache || {}), ...(idbCache || {}) } : {};
+        const source = hasServer ? { ...localMerged, ...serverState } : localMerged;
+        if (!includeIdb && !hasServer) return;
 
-      if (Array.isArray(source.vouchers) && source.vouchers.length > 0) {
-        setVouchers(source.vouchers.filter((v) => v.discountType === 'percent'));
+        const nextBanners = source.bannersCleared
+          ? []
+          : Array.isArray(source.banners) && source.banners.length > 0
+            ? source.banners
+            : HERO_SLIDES;
+
+        const nextProducts = source.productsCleared
+          ? []
+          : Array.isArray(source.products) && source.products.length > 0
+            ? source.products
+            : PRODUCTS;
+
+        const nextMedia = source.mediaCleared
+          ? []
+          : Array.isArray(source.media) && source.media.length > 0
+            ? source.media
+            : DEFAULT_MEDIA_LIBRARY;
+
+        if (includeIdb || serverState?.banners !== undefined || serverState?.bannersCleared) {
+          setBannerSlides(nextBanners);
+        }
+        if (includeIdb || serverState?.products !== undefined || serverState?.productsCleared) {
+          setProducts(nextProducts);
+        }
+        if (includeIdb || serverState?.media !== undefined || serverState?.mediaCleared) {
+          setMediaLibrary(nextMedia);
+        }
+
+        if (Array.isArray(source.vouchers) && source.vouchers.length > 0) {
+          setVouchers(source.vouchers.filter((v) => v.discountType === 'percent'));
+        }
+        if (source.settings) {
+          setStoreSettings({ ...DEFAULT_SETTINGS, ...source.settings });
+        }
+
+        if (hasServer && serverState) {
+          writeStoreConfigCache({
+            ...(serverState.banners !== undefined || serverState.bannersCleared
+              ? { banners: nextBanners, bannersCleared: Boolean(serverState.bannersCleared) }
+              : {}),
+            ...(serverState.products !== undefined || serverState.productsCleared
+              ? { products: nextProducts, productsCleared: Boolean(serverState.productsCleared) }
+              : {}),
+            ...(serverState.media !== undefined || serverState.mediaCleared
+              ? { media: nextMedia, mediaCleared: Boolean(serverState.mediaCleared) }
+              : {}),
+            ...(Array.isArray(serverState.vouchers)
+              ? { vouchers: serverState.vouchers.filter((v) => v.discountType === 'percent') }
+              : {}),
+            ...(serverState.settings ? { settings: { ...DEFAULT_SETTINGS, ...serverState.settings } } : {}),
+          });
+        }
+
+        setConfigLoaded(true);
+      } finally {
+        inFlight = false;
       }
-      if (source.settings) {
-        setStoreSettings({ ...DEFAULT_SETTINGS, ...source.settings });
-      }
-
-      if (hasServer && serverState) {
-        writeStoreConfigCache({
-          ...(serverState.banners !== undefined ? { banners: nextBanners, bannersCleared: Boolean(serverState.bannersCleared) } : {}),
-          ...(serverState.products !== undefined ? { products: nextProducts, productsCleared: Boolean(serverState.productsCleared) } : {}),
-          ...(serverState.media !== undefined ? { media: nextMedia, mediaCleared: Boolean(serverState.mediaCleared) } : {}),
-          ...(Array.isArray(serverState.vouchers) ? { vouchers: serverState.vouchers.filter((v) => v.discountType === 'percent') } : {}),
-          ...(serverState.settings ? { settings: { ...DEFAULT_SETTINGS, ...serverState.settings } } : {}),
-        });
-      }
-
-      setConfigLoaded(true);
     };
 
-    void loadStorefront();
+    void loadStorefront(true);
+    void fetchImageStorageStatus().then((status) => {
+      if (active && status) {
+        cloudinaryConfiguredRef.current = status.configured;
+      }
+    });
 
-    const handleVisibility = () => {
+    const handleRefresh = () => {
       if (document.visibilityState === 'visible') {
-        void loadStorefront();
+        void loadStorefront(false);
       }
     };
-    document.addEventListener('visibilitychange', handleVisibility);
+    const pollTimer = window.setInterval(handleRefresh, 10000);
+    document.addEventListener('visibilitychange', handleRefresh);
+    window.addEventListener('focus', handleRefresh);
 
     return () => {
       active = false;
+      window.clearInterval(pollTimer);
       unsubLocalSync();
-      document.removeEventListener('visibilitychange', handleVisibility);
+      document.removeEventListener('visibilitychange', handleRefresh);
+      window.removeEventListener('focus', handleRefresh);
     };
   }, [initialCache]);
 
@@ -982,14 +1037,18 @@ export default function App() {
     const rawCleanImages = Array.from(
       new Set([payload.image, ...(payload.images || [])].map((u) => u.trim()).filter(Boolean)),
     ).slice(0, 5);
-    const idToken = await user.getIdToken().catch(() => undefined);
-    const cleanImages = await Promise.all(
-      rawCleanImages.map(async (img) => {
-        if (!img.startsWith('data:image/')) return img;
-        const uploadedUrl = await uploadSellerImageToServer(img, payload.name, idToken);
-        return uploadedUrl || img;
-      }),
-    );
+    const hasInlineImages = rawCleanImages.some((img) => img.startsWith('data:image/'));
+    let cleanImages = rawCleanImages;
+    if (hasInlineImages && cloudinaryConfiguredRef.current !== false) {
+      const idToken = await user.getIdToken().catch(() => undefined);
+      cleanImages = await Promise.all(
+        rawCleanImages.map(async (img) => {
+          if (!img.startsWith('data:image/')) return img;
+          const uploadedUrl = await uploadSellerImageToServer(img, payload.name, idToken, 6000);
+          return uploadedUrl || img;
+        }),
+      );
+    }
     const cleanVariants = (payload.variants || [])
       .filter((v) => v.label.trim().length > 0)
       .slice(0, 12)

@@ -19,7 +19,7 @@ interface AdminBannersSectionProps {
   mediaLibrary: MediaAsset[];
   onSaveSlides: (next: HeroSlide[]) => Promise<void>;
   onResetSlides: () => Promise<void>;
-  onAddMediaAsset: (asset: Omit<MediaAsset, 'id' | 'createdAtMs'>) => Promise<void>;
+  onAddMediaAsset: (asset: Omit<MediaAsset, 'id' | 'createdAtMs'>) => Promise<string | void>;
   onDeleteMediaAsset: (id: string) => Promise<void>;
   onClearMediaLibrary: () => Promise<void>;
 }
@@ -59,9 +59,10 @@ export const AdminBannersSection: React.FC<AdminBannersSectionProps> = ({
     setSaving(true);
     try {
       const compressed = await compressImageFile(file, 1200, 0.78, 240000);
-      await updateSlide({ image: compressed });
       const label = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 48) || 'Banner Image';
-      await onAddMediaAsset({ label, url: compressed, category: 'Banners' });
+      const persistedUrl = await onAddMediaAsset({ label, url: compressed, category: 'Banners' });
+      const finalUrl = typeof persistedUrl === 'string' && persistedUrl ? persistedUrl : compressed;
+      await updateSlide({ image: finalUrl });
     } finally {
       setSaving(false);
       e.target.value = '';

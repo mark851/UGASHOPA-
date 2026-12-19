@@ -495,10 +495,75 @@ interface StoreState {
 
 const CONFIG_RAW_ID = 'store-state.json';
 
+interface RawConfigCache {
+  publicId: string;
+  version: number;
+  state: StoreState;
+}
+let rawConfigCache: RawConfigCache | null = null;
+
+async function runWithTimeout<T>(promise: Promise<T>, timeoutMs = 1500): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function readStoreState(): Promise<StoreState> {
   const cfg = getCloudinaryConfig();
   if (cfg) {
     const publicId = `${cfg.folder}/config/${CONFIG_RAW_ID}`;
+    const basic = Buffer.from(`${cfg.apiKey}:${cfg.apiSecret}`).toString('base64');
+    try {
+      const metaRes = await fetch(
+        `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/resources/raw/upload/${publicId}`,
+        {
+          headers: { Authorization: `Basic ${basic}` },
+          cache: 'no-store',
+        },
+      );
+      if (metaRes.status === 404) {
+        rawConfigCache = null;
+        return {};
+      }
+      if (metaRes.ok) {
+        const meta = (await metaRes.json()) as { version?: number; secure_url?: string };
+        const version = typeof meta.version === 'number' ? meta.version : 0;
+        if (
+          rawConfigCache &&
+          rawConfigCache.publicId === publicId &&
+          version > 0 &&
+          rawConfigCache.version === version
+        ) {
+          return rawConfigCache.state;
+        }
+        const versionedUrl =
+          meta.secure_url && meta.secure_url.startsWith('https://')
+            ? meta.secure_url
+            : `https://res.cloudinary.com/${encodeURIComponent(cfg.cloudName)}/raw/upload/${version > 0 ? `v${version}/` : ''}${publicId}`;
+        const dataRes = await fetch(versionedUrl, { cache: 'no-store' });
+        if (dataRes.ok) {
+          const data = await dataRes.json();
+          if (data && typeof data === 'object') {
+            const parsed = data as StoreState;
+            if (version > 0) {
+              rawConfigCache = { publicId, version, state: parsed };
+            }
+            return parsed;
+          }
+        }
+      }
+    } catch {
+      // Fall back to direct CDN fetch below
+    }
+
     const url = `https://res.cloudinary.com/${encodeURIComponent(cfg.cloudName)}/raw/upload/${publicId}?t=${Date.now()}`;
     try {
       const res = await fetch(url, { cache: 'no-store' });
@@ -525,6 +590,7 @@ async function writeStoreState(next: StoreState): Promise<StoreState> {
   const cfg = getCloudinaryConfig();
   if (cfg) {
     const targetFolder = `${cfg.folder}/config`;
+    const publicId = `${cfg.folder}/config/${CONFIG_RAW_ID}`;
     const timestamp = String(Math.floor(Date.now() / 1000));
     const signature = signCloudinaryParams(
       {
@@ -558,6 +624,16 @@ async function writeStoreState(next: StoreState): Promise<StoreState> {
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       throw new Error(`Failed to save store config to Cloudinary (${res.status}): ${text.slice(0, 140)}`);
+    }
+    try {
+      const uploaded = (await res.json()) as { version?: number };
+      if (typeof uploaded.version === 'number' && uploaded.version > 0) {
+        rawConfigCache = { publicId, version: uploaded.version, state: stamped };
+      } else {
+        rawConfigCache = null;
+      }
+    } catch {
+      rawConfigCache = null;
     }
     return stamped;
   }
@@ -850,6 +926,16 @@ async function startServer() {
         const existingProducts = Array.isArray(current.products) ? current.products : [];
         next.products = existingProducts.filter((p) => String(p.id || '') !== targetId);
         next.productsCleared = next.products.length === 0;
+      } else if (body.upsertProduct && typeof body.upsertProduct === 'object' && !Array.isArray(body.upsertProduct)) {
+        const cleanItem = await sanitizeProductItem(body.upsertProduct);
+        if (cleanItem) {
+          const existingProducts = Array.isArray(current.products) ? current.products : [];
+          const exists = existingProducts.some((p) => String(p.id || '') === String(cleanItem.id));
+          next.products = exists
+            ? existingProducts.map((p) => (String(p.id || '') === String(cleanItem.id) ? cleanItem : p))
+            : [cleanItem, ...existingProducts].slice(0, MAX_DATA_ITEMS);
+          next.productsCleared = false;
+        }
       } else if (Array.isArray(body.products)) {
         const sanitized = await Promise.all(body.products.slice(0, MAX_DATA_ITEMS).map(sanitizeProductItem));
         next.products = sanitized.filter((item): item is StoredProduct => item !== null);
@@ -893,11 +979,13 @@ async function startServer() {
       const prevRefs = collectReferencedImageUrls(current);
       const saved = await writeStoreState(next);
       const nextRefs = collectReferencedImageUrls(saved);
-      await Promise.allSettled(
-        Array.from(prevRefs)
-          .filter((url) => !nextRefs.has(url))
-          .map((url) => deleteImageUrlIfUnreferenced(url, saved)),
-      );
+      const staleUrls = Array.from(prevRefs).filter((url) => !nextRefs.has(url));
+      if (staleUrls.length > 0) {
+        await runWithTimeout(
+          Promise.allSettled(staleUrls.map((url) => deleteImageUrlIfUnreferenced(url, saved))),
+          1500,
+        );
+      }
 
       res.json(saved);
     } catch (err) {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   collection,
@@ -38,6 +38,7 @@ import { readLocalStoreConfig } from './lib/localStoreDb';
 import {
   addServerMediaAsset,
   clearServerMediaLibrary,
+  deleteServerMediaAsset,
   fetchImageStorageStatus,
   fetchServerStoreConfig,
   saveServerStoreConfig,
@@ -108,6 +109,9 @@ export default function AdminApp() {
   const [toastMsg, setToastMsg] = useState('');
   const [connectionChecked, setConnectionChecked] = useState(false);
   const [cloudinaryConfigured, setCloudinaryConfigured] = useState<boolean | null>(null);
+  const serverHasProductsRef = useRef(false);
+  const serverHasBannersRef = useRef(false);
+  const serverHasMediaRef = useRef(false);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -199,11 +203,28 @@ export default function AdminApp() {
       }
 
       if (hasServer && serverState) {
+        if (Array.isArray(serverState.products) || serverState.productsCleared) {
+          serverHasProductsRef.current = true;
+        }
+        if (Array.isArray(serverState.banners) || serverState.bannersCleared) {
+          serverHasBannersRef.current = true;
+        }
+        if (Array.isArray(serverState.media) || serverState.mediaCleared) {
+          serverHasMediaRef.current = true;
+        }
         writeStoreConfigCache({
-          ...(serverState.banners !== undefined ? { banners: nextBanners, bannersCleared: Boolean(serverState.bannersCleared) } : {}),
-          ...(serverState.products !== undefined ? { products: nextProducts, productsCleared: Boolean(serverState.productsCleared) } : {}),
-          ...(serverState.media !== undefined ? { media: nextMedia, mediaCleared: Boolean(serverState.mediaCleared) } : {}),
-          ...(Array.isArray(serverState.vouchers) ? { vouchers: serverState.vouchers.filter((v) => v.discountType === 'percent') } : {}),
+          ...(serverState.banners !== undefined || serverState.bannersCleared
+            ? { banners: nextBanners, bannersCleared: Boolean(serverState.bannersCleared) }
+            : {}),
+          ...(serverState.products !== undefined || serverState.productsCleared
+            ? { products: nextProducts, productsCleared: Boolean(serverState.productsCleared) }
+            : {}),
+          ...(serverState.media !== undefined || serverState.mediaCleared
+            ? { media: nextMedia, mediaCleared: Boolean(serverState.mediaCleared) }
+            : {}),
+          ...(Array.isArray(serverState.vouchers)
+            ? { vouchers: serverState.vouchers.filter((v) => v.discountType === 'percent') }
+            : {}),
           ...(serverState.settings ? { settings: { ...DEFAULT_SETTINGS, ...serverState.settings } } : {}),
         });
       }
@@ -351,34 +372,130 @@ export default function AdminApp() {
     return uploadedUrl || dataUrl;
   };
 
+  const resolveProductImages = async (item: Product, token?: string): Promise<Product> => {
+    const primary = item.image
+      ? item.image.startsWith('data:image/')
+        ? (await uploadImageToServer(item.image, item.name, token, 'products')) || item.image
+        : item.image
+      : '';
+    const gallery = Array.isArray(item.images)
+      ? await Promise.all(
+          item.images.map(async (url) =>
+            url.startsWith('data:image/')
+              ? (await uploadImageToServer(url, item.name, token, 'products')) || url
+              : url,
+          ),
+        )
+      : undefined;
+    return {
+      ...item,
+      id: sanitizeFirestoreId(item.id, 'prod'),
+      image: primary || gallery?.[0] || '',
+      ...(gallery ? { images: Array.from(new Set(gallery.filter(Boolean))) } : {}),
+    };
+  };
+
   const syncProducts = async (next: Product[], successMsg: string) => {
+    setProducts(next);
+    writeStoreConfigCache({ products: next, productsCleared: next.length === 0 });
+
     const token = await getAdminIdToken();
-    const resolved = await Promise.all(
-      next.map(async (item) => {
-        const primary = item.image ? await resolveUploadedImageUrl(item.image, item.name, 'products') : '';
-        const gallery = Array.isArray(item.images)
-          ? await Promise.all(
-              item.images.map((url) => resolveUploadedImageUrl(url, item.name, 'products')),
-            )
-          : undefined;
-        return {
+    const hasDataUrl = next.some(
+      (item) =>
+        item.image?.startsWith('data:image/') ||
+        item.images?.some((url) => url.startsWith('data:image/')),
+    );
+    const resolved = hasDataUrl
+      ? await Promise.all(next.map((item) => resolveProductImages(item, token)))
+      : next.map((item) => ({
           ...item,
           id: sanitizeFirestoreId(item.id, 'prod'),
-          image: primary || gallery?.[0] || '',
-          ...(gallery ? { images: Array.from(new Set(gallery.filter(Boolean))) } : {}),
-        };
-      }),
-    );
+        }));
 
     const saved = await saveServerStoreConfig(
       { products: resolved, productsCleared: resolved.length === 0 },
       token,
     );
+    if (saved) {
+      serverHasProductsRef.current = true;
+    }
     const finalList = Array.isArray(saved?.products) ? saved.products : resolved;
 
     setProducts(finalList);
     writeStoreConfigCache({ products: finalList, productsCleared: finalList.length === 0 });
     showToast(saved ? successMsg : `${successMsg} (saved on this browser)`);
+  };
+
+  const handleUpsertProduct = async (product: Product, isNew = false) => {
+    const cleanId = sanitizeFirestoreId(product.id, 'prod');
+    const optimisticProduct: Product = { ...product, id: cleanId };
+    const optimisticNext = isNew
+      ? [optimisticProduct, ...products.filter((p) => p.id !== cleanId)]
+      : products.some((p) => p.id === cleanId)
+        ? products.map((p) => (p.id === cleanId ? optimisticProduct : p))
+        : [optimisticProduct, ...products];
+
+    setProducts(optimisticNext);
+    writeStoreConfigCache({
+      products: optimisticNext,
+      productsCleared: optimisticNext.length === 0,
+    });
+
+    const token = await getAdminIdToken();
+    const cleanProduct = await resolveProductImages(optimisticProduct, token);
+
+    const saved = await saveServerStoreConfig(
+      serverHasProductsRef.current
+        ? { upsertProduct: cleanProduct }
+        : {
+            products: optimisticNext.map((p) => (p.id === cleanId ? cleanProduct : p)),
+            productsCleared: false,
+          },
+      token,
+    );
+
+    if (saved) {
+      serverHasProductsRef.current = true;
+    }
+    const finalList = Array.isArray(saved?.products)
+      ? saved.products
+      : optimisticNext.map((p) => (p.id === cleanId ? cleanProduct : p));
+
+    setProducts(finalList);
+    writeStoreConfigCache({ products: finalList, productsCleared: finalList.length === 0 });
+    showToast(
+      saved
+        ? isNew
+          ? 'Product added & published'
+          : 'Product saved & synced'
+        : 'Product saved on this browser',
+    );
+  };
+
+  const handleDeleteProduct = async (productId: string) => {
+    const cleanId = sanitizeFirestoreId(productId, 'prod');
+    const optimisticNext = products.filter((p) => p.id !== productId && p.id !== cleanId);
+    setProducts(optimisticNext);
+    writeStoreConfigCache({
+      products: optimisticNext,
+      productsCleared: optimisticNext.length === 0,
+    });
+
+    const token = await getAdminIdToken();
+    const saved = await saveServerStoreConfig(
+      serverHasProductsRef.current
+        ? { deleteProductId: productId }
+        : { products: optimisticNext, productsCleared: optimisticNext.length === 0 },
+      token,
+    );
+
+    if (saved) {
+      serverHasProductsRef.current = true;
+    }
+    const finalList = Array.isArray(saved?.products) ? saved.products : optimisticNext;
+    setProducts(finalList);
+    writeStoreConfigCache({ products: finalList, productsCleared: finalList.length === 0 });
+    showToast(saved ? 'Product deleted' : 'Product deleted on this browser');
   };
 
   const handleSaveProducts = async (next: Product[]) => {
@@ -390,10 +507,17 @@ export default function AdminApp() {
   };
 
   const syncBanners = async (next: HeroSlide[], successMsg: string) => {
+    setBannerSlides(next);
+    writeStoreConfigCache({ banners: next, bannersCleared: next.length === 0 });
+
     const token = await getAdminIdToken();
     const resolved = await Promise.all(
       next.map(async (slide) => {
-        const safeImg = slide.image ? await resolveUploadedImageUrl(slide.image, slide.title, 'banners') : '';
+        const safeImg = slide.image
+          ? slide.image.startsWith('data:image/')
+            ? (await uploadImageToServer(slide.image, slide.title, token, 'banners')) || slide.image
+            : slide.image
+          : '';
         return {
           ...slide,
           id: sanitizeFirestoreId(slide.id, 'slide'),
@@ -406,6 +530,9 @@ export default function AdminApp() {
       { banners: resolved, bannersCleared: resolved.length === 0 },
       token,
     );
+    if (saved) {
+      serverHasBannersRef.current = true;
+    }
     const finalList = Array.isArray(saved?.banners) ? saved.banners : resolved;
 
     setBannerSlides(finalList);
@@ -422,6 +549,8 @@ export default function AdminApp() {
   };
 
   const handleSaveVouchers = async (next: PromoVoucher[]) => {
+    setVouchers(next);
+    writeStoreConfigCache({ vouchers: next });
     const token = await getAdminIdToken();
     const saved = await saveServerStoreConfig({ vouchers: next }, token);
     const finalList = Array.isArray(saved?.vouchers)
@@ -433,23 +562,38 @@ export default function AdminApp() {
   };
 
   const syncMedia = async (next: MediaAsset[], successMsg: string) => {
+    setMediaLibrary(next);
+    writeStoreConfigCache({ media: next, mediaCleared: next.length === 0 });
+
     const token = await getAdminIdToken();
-    const resolved = await Promise.all(
-      next.map(async (asset) => {
-        const cleanUrl = asset.url.trim();
-        const uploadedUrl = await resolveUploadedImageUrl(cleanUrl, asset.label);
-        return {
+    const hasDataUrl = next.some((a) => a.url.trim().startsWith('data:image/'));
+    const resolved = hasDataUrl
+      ? await Promise.all(
+          next.map(async (asset) => {
+            const cleanUrl = asset.url.trim();
+            const uploadedUrl = cleanUrl.startsWith('data:image/')
+              ? await resolveUploadedImageUrl(cleanUrl, asset.label)
+              : cleanUrl;
+            return {
+              ...asset,
+              id: sanitizeFirestoreId(asset.id, 'img'),
+              url: uploadedUrl,
+            };
+          }),
+        )
+      : next.map((asset) => ({
           ...asset,
           id: sanitizeFirestoreId(asset.id, 'img'),
-          url: uploadedUrl,
-        };
-      }),
-    );
+          url: asset.url.trim(),
+        }));
 
     const saved = await saveServerStoreConfig(
       { media: resolved, mediaCleared: resolved.length === 0 },
       token,
     );
+    if (saved) {
+      serverHasMediaRef.current = true;
+    }
     const finalList = Array.isArray(saved?.media) ? saved.media : resolved;
 
     setMediaLibrary(finalList);
@@ -466,10 +610,13 @@ export default function AdminApp() {
   };
 
   const handleClearMediaLibrary = async () => {
-    const token = await getAdminIdToken();
-    const ok = await clearServerMediaLibrary(token);
     setMediaLibrary([]);
     writeStoreConfigCache({ media: [], mediaCleared: true });
+    const token = await getAdminIdToken();
+    const ok = await clearServerMediaLibrary(token);
+    if (ok) {
+      serverHasMediaRef.current = true;
+    }
     showToast(
       ok
         ? 'All storefront images deleted — ready to upload yours'
@@ -477,26 +624,45 @@ export default function AdminApp() {
     );
   };
 
-  const handleAddMediaAsset = async (asset: Omit<MediaAsset, 'id' | 'createdAtMs'>) => {
+  const handleAddMediaAsset = async (
+    asset: Omit<MediaAsset, 'id' | 'createdAtMs'>,
+  ): Promise<string> => {
     const cleanUrl = asset.url.trim();
-    if (!cleanUrl) return;
-    if (mediaLibrary.some((m) => m.url === cleanUrl)) return;
+    if (!cleanUrl) return '';
+    const existing = mediaLibrary.find((m) => m.url === cleanUrl);
+    if (existing) return existing.url;
 
-    const token = await getAdminIdToken();
     const safeUrl = cleanUrl.startsWith('data:image/')
       ? await recompressDataUrl(cleanUrl, 1200, 0.82, 950000)
       : cleanUrl;
 
+    const tempId = sanitizeFirestoreId(
+      `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      'img',
+    );
+    const optimisticAsset: MediaAsset = {
+      id: tempId,
+      label: (asset.label.trim() || 'Uploaded Image').slice(0, 120),
+      url: safeUrl,
+      category: asset.category || 'Banners',
+      createdAtMs: Date.now(),
+    };
+    const optimisticNext = [optimisticAsset, ...mediaLibrary];
+    setMediaLibrary(optimisticNext);
+    writeStoreConfigCache({ media: optimisticNext, mediaCleared: false });
+
+    const token = await getAdminIdToken();
     const serverRes = await addServerMediaAsset(
       {
-        label: (asset.label.trim() || 'Uploaded Image').slice(0, 120),
+        label: optimisticAsset.label,
         url: safeUrl,
-        category: asset.category || 'Banners',
+        category: optimisticAsset.category,
       },
       token,
     );
 
     if (serverRes) {
+      serverHasMediaRef.current = true;
       setMediaLibrary(serverRes.media);
       writeStoreConfigCache({ media: serverRes.media, mediaCleared: false });
       showToast(
@@ -504,22 +670,11 @@ export default function AdminApp() {
           ? 'Image uploaded to Cloudinary'
           : 'Image uploaded to storefront library',
       );
-      return;
+      return serverRes.asset.url || safeUrl;
     }
 
-    const fallbackAsset: MediaAsset = {
-      id: sanitizeFirestoreId(`img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, 'img'),
-      label: (asset.label.trim() || 'Uploaded Image').slice(0, 120),
-      url: safeUrl,
-      category: asset.category || 'Banners',
-      createdAtMs: Date.now(),
-    };
-    setMediaLibrary((prev) => {
-      const next = [fallbackAsset, ...prev.filter((m) => m.id !== fallbackAsset.id)];
-      writeStoreConfigCache({ media: next, mediaCleared: false });
-      return next;
-    });
     showToast('Image added to library (saved on this browser)');
+    return safeUrl;
   };
 
   const handleDeleteMediaAsset = async (id: string) => {
@@ -528,6 +683,19 @@ export default function AdminApp() {
     if (next.length === 0) {
       await handleClearMediaLibrary();
       return;
+    }
+    setMediaLibrary(next);
+    writeStoreConfigCache({ media: next, mediaCleared: false });
+
+    if (serverHasMediaRef.current) {
+      const token = await getAdminIdToken();
+      const res = await deleteServerMediaAsset(id, token);
+      if (res) {
+        setMediaLibrary(res.media);
+        writeStoreConfigCache({ media: res.media, mediaCleared: res.mediaCleared });
+        showToast('Image deleted from library');
+        return;
+      }
     }
     await syncMedia(next, 'Image deleted from library');
   };
@@ -539,6 +707,7 @@ export default function AdminApp() {
       showToast(res.error || 'Could not sync from Cloudinary');
       return;
     }
+    serverHasMediaRef.current = true;
     const nextMedia = res.media || [];
     setMediaLibrary(nextMedia);
     writeStoreConfigCache({ media: nextMedia, mediaCleared: nextMedia.length === 0 });
@@ -550,6 +719,8 @@ export default function AdminApp() {
   };
 
   const handleSaveSettings = async (next: StoreSettings) => {
+    setStoreSettings(next);
+    writeStoreConfigCache({ settings: next });
     const token = await getAdminIdToken();
     const saved = await saveServerStoreConfig({ settings: next }, token);
     const finalSettings = saved?.settings ? { ...DEFAULT_SETTINGS, ...saved.settings } : next;
@@ -558,7 +729,7 @@ export default function AdminApp() {
     showToast(saved ? 'Store settings saved' : 'Store settings saved on this browser');
   };
 
-  // --- Client Seller Listing Moderation (Firestore records, images uploaded to our server!) ---
+  // --- Client Seller Listing Moderation (Firestore records, optimistic updates for instant feel!) ---
 
   const handleUpdateSellerStatus = async (
     listingId: string,
@@ -567,25 +738,43 @@ export default function AdminApp() {
   ) => {
     if (!user) return;
     const path = `sellerListings/${listingId}`;
+    const trimmedNote =
+      status === 'approved'
+        ? ''
+        : reviewNote !== undefined
+          ? reviewNote.trim().slice(0, 400)
+          : undefined;
+    const prevSnapshot = sellerListings;
+    setSellerListings((prev) =>
+      prev.map((item) =>
+        item.id === listingId
+          ? {
+              ...item,
+              status,
+              ...(trimmedNote !== undefined ? { reviewNote: trimmedNote } : {}),
+              updatedAtMs: Date.now(),
+            }
+          : item,
+      ),
+    );
     try {
       const updatePayload: Record<string, unknown> = {
         status,
         updatedAt: serverTimestamp(),
       };
-      if (status === 'approved') {
-        updatePayload.reviewNote = '';
-      } else if (reviewNote !== undefined) {
-        updatePayload.reviewNote = reviewNote.trim().slice(0, 400);
+      if (trimmedNote !== undefined) {
+        updatePayload.reviewNote = trimmedNote;
       }
       await updateDoc(doc(db, 'sellerListings', listingId), updatePayload);
       showToast(
         status === 'approved'
           ? 'Product approved and published live!'
           : status === 'rejected'
-            ? 'Listing rejected with feedback'
+            ? 'Listing rejected — reason sent to seller'
             : `Seller listing marked ${status}`,
       );
     } catch (err) {
+      setSellerListings(prevSnapshot);
       handleFirestoreError(err, OperationType.UPDATE, path);
     }
   };
@@ -594,6 +783,14 @@ export default function AdminApp() {
     if (!user) return;
     const pending = sellerListings.filter((l) => l.status === 'pending');
     if (pending.length === 0) return;
+    const prevSnapshot = sellerListings;
+    setSellerListings((prev) =>
+      prev.map((item) =>
+        item.status === 'pending'
+          ? { ...item, status: 'approved', reviewNote: '', updatedAtMs: Date.now() }
+          : item,
+      ),
+    );
     try {
       await runInChunks(pending, 5, async (item) => {
         await updateDoc(doc(db, 'sellerListings', item.id), {
@@ -604,6 +801,7 @@ export default function AdminApp() {
       });
       showToast(`Approved ${pending.length} pending product${pending.length === 1 ? '' : 's'}!`);
     } catch (err) {
+      setSellerListings(prevSnapshot);
       handleFirestoreError(err, OperationType.UPDATE, 'sellerListings');
     }
   };
@@ -611,10 +809,13 @@ export default function AdminApp() {
   const handleDeleteSellerListing = async (listingId: string) => {
     if (!user) return;
     const path = `sellerListings/${listingId}`;
+    const prevSnapshot = sellerListings;
+    setSellerListings((prev) => prev.filter((item) => item.id !== listingId));
     try {
       await deleteDoc(doc(db, 'sellerListings', listingId));
       showToast('Seller listing deleted');
     } catch (err) {
+      setSellerListings(prevSnapshot);
       handleFirestoreError(err, OperationType.DELETE, path);
     }
   };
@@ -690,6 +891,8 @@ export default function AdminApp() {
         onExitToStorefront={handleExitToStorefront}
         onUpdateOrderStatus={handleUpdateOrderStatus}
         onSaveProducts={handleSaveProducts}
+        onUpsertProduct={handleUpsertProduct}
+        onDeleteProduct={handleDeleteProduct}
         onResetCatalog={handleResetCatalog}
         onUpdateSellerListingStatus={handleUpdateSellerStatus}
         onBulkApprovePending={handleBulkApprovePending}

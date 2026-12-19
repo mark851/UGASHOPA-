@@ -9,6 +9,7 @@ import {
   readJsonBody,
   readStoreStateFromCloudinary,
   requireAdmin,
+  runWithTimeout,
   sanitizeBannerItem,
   sanitizeMediaItem,
   sanitizeProductItem,
@@ -51,6 +52,16 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         const existingProducts = Array.isArray(current.products) ? current.products : [];
         next.products = existingProducts.filter((p) => String(p.id || '') !== targetId);
         next.productsCleared = next.products.length === 0;
+      } else if (body.upsertProduct && typeof body.upsertProduct === 'object' && !Array.isArray(body.upsertProduct)) {
+        const cleanItem = await sanitizeProductItem(body.upsertProduct, cfg);
+        if (cleanItem) {
+          const existingProducts = Array.isArray(current.products) ? current.products : [];
+          const exists = existingProducts.some((p) => String(p.id || '') === String(cleanItem.id));
+          next.products = exists
+            ? existingProducts.map((p) => (String(p.id || '') === String(cleanItem.id) ? cleanItem : p))
+            : [cleanItem, ...existingProducts].slice(0, MAX_DATA_ITEMS);
+          next.productsCleared = false;
+        }
       } else if (Array.isArray(body.products)) {
         const sanitized = await Promise.all(
           body.products.slice(0, MAX_DATA_ITEMS).map((p) => sanitizeProductItem(p, cfg)),
@@ -99,11 +110,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const prevRefs = collectReferencedImageUrls(current);
       const saved = await writeStoreStateToCloudinary(next, cfg);
       const nextRefs = collectReferencedImageUrls(saved);
-      await Promise.allSettled(
-        Array.from(prevRefs)
-          .filter((url) => !nextRefs.has(url) && url.startsWith('https://res.cloudinary.com/'))
-          .map((url) => destroyCloudinaryAssetByUrl(url, cfg)),
+      const staleUrls = Array.from(prevRefs).filter(
+        (url) => !nextRefs.has(url) && url.startsWith('https://res.cloudinary.com/'),
       );
+      if (staleUrls.length > 0) {
+        await runWithTimeout(
+          Promise.allSettled(staleUrls.map((url) => destroyCloudinaryAssetByUrl(url, cfg))),
+          1500,
+        );
+      }
       sendJson(res, 200, saved);
     } catch (err) {
       sendJson(res, 400, {
@@ -138,11 +153,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         cfg,
       );
       const nextRefs = collectReferencedImageUrls(saved);
-      await Promise.allSettled(
-        Array.from(prevRefs)
-          .filter((url) => !nextRefs.has(url) && url.startsWith('https://res.cloudinary.com/'))
-          .map((url) => destroyCloudinaryAssetByUrl(url, cfg)),
+      const staleUrls = Array.from(prevRefs).filter(
+        (url) => !nextRefs.has(url) && url.startsWith('https://res.cloudinary.com/'),
       );
+      if (staleUrls.length > 0) {
+        await runWithTimeout(
+          Promise.allSettled(staleUrls.map((url) => destroyCloudinaryAssetByUrl(url, cfg))),
+          1500,
+        );
+      }
       sendJson(res, 200, saved);
     } catch (err) {
       sendJson(res, 400, {
