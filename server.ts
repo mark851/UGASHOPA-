@@ -24,7 +24,7 @@ const MIME_TO_EXT: Record<string, 'jpg' | 'png' | 'webp' | 'gif'> = {
   gif: 'gif',
 };
 
-const EXT_TO_CONTENT_TYPE: Record<string, string> = {
+const EXT_TO_MIME: Record<string, string> = {
   jpg: 'image/jpeg',
   png: 'image/png',
   webp: 'image/webp',
@@ -46,6 +46,186 @@ const ANDROID_FILES: Record<string, { src: string; contentType: string; filename
 
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
+// --- Cloudinary Configuration (server-side only via process.env) ---
+interface CloudinaryConfig {
+  cloudName: string;
+  apiKey: string;
+  apiSecret: string;
+  folder: string;
+}
+
+function getCloudinaryConfig(): CloudinaryConfig | null {
+  let cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
+  let apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
+  let apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
+  const rawFolder = (process.env.CLOUDINARY_FOLDER || 'ugashopa').trim();
+  const folder = rawFolder.replace(/[^a-zA-Z0-9/_-]/g, '').replace(/^\/+|\/+$/g, '') || 'ugashopa';
+
+  if ((!cloudName || !apiKey || !apiSecret) && process.env.CLOUDINARY_URL) {
+    try {
+      const parsed = new URL(process.env.CLOUDINARY_URL.trim());
+      if (parsed.protocol === 'cloudinary:') {
+        cloudName = cloudName || parsed.hostname;
+        apiKey = apiKey || decodeURIComponent(parsed.username);
+        apiSecret = apiSecret || decodeURIComponent(parsed.password);
+      }
+    } catch {
+      // Ignore malformed CLOUDINARY_URL
+    }
+  }
+
+  if (!cloudName || !apiKey || !apiSecret) return null;
+  return { cloudName, apiKey, apiSecret, folder };
+}
+
+function signCloudinaryParams(params: Record<string, string>, apiSecret: string): string {
+  const sorted = Object.keys(params)
+    .sort()
+    .map((key) => `${key}=${params[key]}`)
+    .join('&');
+  return crypto.createHash('sha1').update(`${sorted}${apiSecret}`).digest('hex');
+}
+
+function extractCloudinaryPublicId(url: string, cloudName: string): string | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' || parsed.hostname !== 'res.cloudinary.com') return null;
+    const prefix = `/${cloudName}/image/upload/`;
+    if (!parsed.pathname.startsWith(prefix)) return null;
+    let rest = parsed.pathname.slice(prefix.length);
+    // Strip optional transformation/version segments until v<digits>/
+    const versionIdx = rest.search(/(?:^|\/)v\d+\//);
+    if (versionIdx >= 0) {
+      rest = rest.slice(versionIdx).replace(/^\/?v\d+\//, '');
+    }
+    const withoutExt = rest.replace(/\.(jpg|jpeg|png|webp|gif)$/i, '');
+    if (!withoutExt || withoutExt.includes('..')) return null;
+    return withoutExt;
+  } catch {
+    return null;
+  }
+}
+
+async function uploadBufferToCloudinary(
+  buf: Buffer,
+  ext: 'jpg' | 'png' | 'webp' | 'gif',
+  subfolder: string,
+  cfg: CloudinaryConfig,
+): Promise<{ url: string; filename: string; size: number; provider: 'cloudinary'; publicId: string }> {
+  const hash = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 32);
+  const safeSubfolder = subfolder.replace(/[^a-zA-Z0-9/_-]/g, '').replace(/^\/+|\/+$/g, '');
+  const targetFolder = safeSubfolder ? `${cfg.folder}/${safeSubfolder}` : cfg.folder;
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const paramsToSign: Record<string, string> = {
+    folder: targetFolder,
+    overwrite: 'true',
+    public_id: hash,
+    timestamp,
+  };
+  const signature = signCloudinaryParams(paramsToSign, cfg.apiSecret);
+  const dataUri = `data:${EXT_TO_MIME[ext]};base64,${buf.toString('base64')}`;
+
+  const form = new URLSearchParams();
+  form.set('file', dataUri);
+  form.set('api_key', cfg.apiKey);
+  form.set('timestamp', timestamp);
+  form.set('folder', targetFolder);
+  form.set('public_id', hash);
+  form.set('overwrite', 'true');
+  form.set('signature', signature);
+
+  const res = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/image/upload`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: form.toString(),
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Cloudinary upload failed (${res.status})${text ? `: ${text.slice(0, 160)}` : ''}`);
+  }
+
+  const data = (await res.json()) as { secure_url?: string; public_id?: string; bytes?: number };
+  if (!data.secure_url || !data.secure_url.startsWith('https://')) {
+    throw new Error('Cloudinary did not return a secure image URL.');
+  }
+
+  return {
+    url: data.secure_url,
+    filename: `${hash}.${ext}`,
+    size: typeof data.bytes === 'number' ? data.bytes : buf.length,
+    provider: 'cloudinary',
+    publicId: data.public_id || `${targetFolder}/${hash}`,
+  };
+}
+
+async function destroyCloudinaryAssetByUrl(url: string, cfg: CloudinaryConfig): Promise<void> {
+  const publicId = extractCloudinaryPublicId(url, cfg.cloudName);
+  if (!publicId) return;
+  if (!publicId.startsWith(`${cfg.folder}/`) && publicId !== cfg.folder) return;
+
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = signCloudinaryParams(
+    { invalidate: 'true', public_id: publicId, timestamp },
+    cfg.apiSecret,
+  );
+  const form = new URLSearchParams();
+  form.set('public_id', publicId);
+  form.set('invalidate', 'true');
+  form.set('api_key', cfg.apiKey);
+  form.set('timestamp', timestamp);
+  form.set('signature', signature);
+
+  try {
+    await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/image/destroy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form.toString(),
+    });
+  } catch {
+    // Ignore transient Cloudinary delete failures
+  }
+}
+
+async function listCloudinaryFolderAssets(cfg: CloudinaryConfig): Promise<StoredMediaAsset[]> {
+  const basic = Buffer.from(`${cfg.apiKey}:${cfg.apiSecret}`).toString('base64');
+  const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/resources/image?type=upload&prefix=${encodeURIComponent(`${cfg.folder}/`)}&max_results=100`;
+  const res = await fetch(endpoint, {
+    headers: { Authorization: `Basic ${basic}` },
+  });
+  if (!res.ok) {
+    throw new Error(`Could not list Cloudinary images (${res.status})`);
+  }
+  const data = (await res.json()) as {
+    resources?: {
+      public_id?: string;
+      secure_url?: string;
+      created_at?: string;
+      display_name?: string;
+    }[];
+  };
+  const resources = Array.isArray(data.resources) ? data.resources : [];
+  return resources
+    .filter((r) => typeof r.secure_url === 'string' && r.secure_url.startsWith('https://'))
+    .map((r) => {
+      const publicId = String(r.public_id || '');
+      const labelSource = r.display_name || publicId.split('/').pop() || 'Cloudinary Image';
+      const safeId =
+        `cld_${publicId}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) ||
+        `cld_${Date.now()}`;
+      const category = publicId.includes('/sellers/') ? 'Sellers' : 'Banners';
+      return {
+        id: safeId,
+        label: String(labelSource).replace(/[_-]+/g, ' ').slice(0, 120),
+        url: String(r.secure_url),
+        category,
+        createdAtMs: r.created_at ? Date.parse(r.created_at) || Date.now() : Date.now(),
+      };
+    })
+    .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+}
+
+// --- Firebase Auth RS256 ID Token Verification (Auth only — zero Firebase Storage!) ---
 let firebaseProjectId = 'gen-lang-client-0494510816';
 try {
   const cfgPath = path.resolve(ROOT_DIR, 'firebase-applet-config.json');
@@ -90,12 +270,13 @@ function decodeBase64Url(input: string): Buffer {
   return Buffer.from(normalized + pad, 'base64');
 }
 
-interface VerifiedAdminClaims {
+interface VerifiedUserClaims {
   uid: string;
   email: string;
+  emailVerified: boolean;
 }
 
-async function verifyFirebaseAdminToken(token: string): Promise<VerifiedAdminClaims | null> {
+async function verifyFirebaseToken(token: string): Promise<VerifiedUserClaims | null> {
   const parts = token.split('.');
   if (parts.length !== 3) return null;
 
@@ -141,30 +322,49 @@ async function verifyFirebaseAdminToken(token: string): Promise<VerifiedAdminCla
   const verifier = crypto.createVerify('RSA-SHA256');
   verifier.update(`${parts[0]}.${parts[1]}`);
   verifier.end();
-  const validSig = verifier.verify(cert, decodeBase64Url(parts[2]));
-  if (!validSig) return null;
+  if (!verifier.verify(cert, decodeBase64Url(parts[2]))) return null;
 
-  if (payload.email !== ADMIN_EMAIL || payload.email_verified !== true) {
-    return null;
-  }
-
-  return { uid: payload.sub, email: payload.email };
+  return {
+    uid: payload.sub,
+    email: String(payload.email || ''),
+    emailVerified: payload.email_verified === true,
+  };
 }
 
-async function requireAdmin(req: Request, res: Response, next: NextFunction) {
+function extractBearerToken(req: Request): string | null {
   const authHeader = req.headers.authorization || '';
-  if (!authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Admin sign-in required to upload or update images.' });
-    return;
-  }
+  if (!authHeader.startsWith('Bearer ')) return null;
   const token = authHeader.slice(7).trim();
+  return token || null;
+}
+
+async function requireSignedInUser(req: Request, res: Response, next: NextFunction) {
+  const token = extractBearerToken(req);
   if (!token) {
-    res.status(401).json({ error: 'Missing admin token.' });
+    res.status(401).json({ error: 'Please sign in to upload images.' });
     return;
   }
   try {
-    const claims = await verifyFirebaseAdminToken(token);
+    const claims = await verifyFirebaseToken(token);
     if (!claims) {
+      res.status(401).json({ error: 'Session expired. Please sign in again.' });
+      return;
+    }
+    next();
+  } catch {
+    res.status(401).json({ error: 'Could not verify your session. Please sign in again.' });
+  }
+}
+
+async function requireAdmin(req: Request, res: Response, next: NextFunction) {
+  const token = extractBearerToken(req);
+  if (!token) {
+    res.status(401).json({ error: 'Admin sign-in required to upload or update images.' });
+    return;
+  }
+  try {
+    const claims = await verifyFirebaseToken(token);
+    if (!claims || claims.email !== ADMIN_EMAIL || !claims.emailVerified) {
       res.status(403).json({ error: 'Only the verified store admin can perform this action.' });
       return;
     }
@@ -174,18 +374,12 @@ async function requireAdmin(req: Request, res: Response, next: NextFunction) {
   }
 }
 
+// --- Image Validation & Storage Helpers (Cloudinary primary, local disk fallback) ---
 function detectImageExtension(buf: Buffer): 'jpg' | 'png' | 'webp' | 'gif' | null {
   if (buf.length < 12) return null;
   if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'jpg';
   if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'png';
-  if (
-    buf[0] === 0x47 &&
-    buf[1] === 0x49 &&
-    buf[2] === 0x46 &&
-    buf[3] === 0x38
-  ) {
-    return 'gif';
-  }
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return 'gif';
   if (
     buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
     buf.subarray(8, 12).toString('ascii') === 'WEBP'
@@ -195,14 +389,13 @@ function detectImageExtension(buf: Buffer): 'jpg' | 'png' | 'webp' | 'gif' | nul
   return null;
 }
 
-function saveImageDataUrlToDisk(dataUrl: string): { url: string; filename: string; size: number } {
+function parseValidatedImageDataUrl(dataUrl: string): { buf: Buffer; ext: 'jpg' | 'png' | 'webp' | 'gif' } {
   const match = dataUrl.trim().match(DATA_URL_RE);
   if (!match) {
     throw new Error('Only JPEG, PNG, WebP, or GIF images are allowed.');
   }
   const declaredExt = MIME_TO_EXT[match[1].toLowerCase()];
-  const base64Body = match[2];
-  const buf = Buffer.from(base64Body, 'base64');
+  const buf = Buffer.from(match[2], 'base64');
   if (buf.length === 0 || buf.length > MAX_UPLOAD_BYTES) {
     throw new Error('Image must be smaller than 5 MB.');
   }
@@ -210,7 +403,25 @@ function saveImageDataUrlToDisk(dataUrl: string): { url: string; filename: strin
   if (!detectedExt) {
     throw new Error('Uploaded file does not match a valid image format.');
   }
-  const ext = detectedExt || declaredExt;
+  return { buf, ext: detectedExt || declaredExt };
+}
+
+async function storeImageDataUrl(
+  dataUrl: string,
+  subfolder = '',
+): Promise<{ url: string; filename: string; size: number; provider: 'cloudinary' | 'local' }> {
+  const { buf, ext } = parseValidatedImageDataUrl(dataUrl);
+  const cloudinaryCfg = getCloudinaryConfig();
+  if (cloudinaryCfg) {
+    const uploaded = await uploadBufferToCloudinary(buf, ext, subfolder, cloudinaryCfg);
+    return {
+      url: uploaded.url,
+      filename: uploaded.filename,
+      size: uploaded.size,
+      provider: 'cloudinary',
+    };
+  }
+
   const hash = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 32);
   const filename = `${hash}.${ext}`;
   const targetPath = path.resolve(UPLOADS_DIR, filename);
@@ -220,7 +431,7 @@ function saveImageDataUrlToDisk(dataUrl: string): { url: string; filename: strin
   if (!fs.existsSync(targetPath)) {
     fs.writeFileSync(targetPath, buf);
   }
-  return { url: `/uploads/${filename}`, filename, size: buf.length };
+  return { url: `/uploads/${filename}`, filename, size: buf.length, provider: 'local' };
 }
 
 function isSafeImageUrl(url: unknown): url is string {
@@ -237,16 +448,18 @@ function isSafeImageUrl(url: unknown): url is string {
   }
 }
 
-function materializeImageUrl(rawUrl: unknown): string {
+async function materializeImageUrl(rawUrl: unknown, subfolder = ''): Promise<string> {
   if (typeof rawUrl !== 'string') return '';
   const trimmed = rawUrl.trim();
   if (!trimmed) return '';
   if (trimmed.startsWith('data:image/')) {
-    return saveImageDataUrlToDisk(trimmed).url;
+    const saved = await storeImageDataUrl(trimmed, subfolder);
+    return saved.url;
   }
   return isSafeImageUrl(trimmed) ? trimmed : '';
 }
 
+// --- Store State Persistence ---
 interface StoredMediaAsset {
   id: string;
   label: string;
@@ -280,7 +493,24 @@ interface StoreState {
   updatedAtMs?: number;
 }
 
-function readStoreState(): StoreState {
+const CONFIG_RAW_ID = 'store-state.json';
+
+async function readStoreState(): Promise<StoreState> {
+  const cfg = getCloudinaryConfig();
+  if (cfg) {
+    const publicId = `${cfg.folder}/config/${CONFIG_RAW_ID}`;
+    const url = `https://res.cloudinary.com/${encodeURIComponent(cfg.cloudName)}/raw/upload/${publicId}?t=${Date.now()}`;
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && typeof data === 'object') return data as StoreState;
+      }
+      if (res.status === 404) return {};
+    } catch {
+      // Fall back to local cache if Cloudinary is temporarily unreachable
+    }
+  }
   try {
     if (!fs.existsSync(STORE_STATE_FILE)) return {};
     const parsed = JSON.parse(fs.readFileSync(STORE_STATE_FILE, 'utf8'));
@@ -290,8 +520,48 @@ function readStoreState(): StoreState {
   }
 }
 
-function writeStoreState(next: StoreState): StoreState {
+async function writeStoreState(next: StoreState): Promise<StoreState> {
   const stamped: StoreState = { ...next, updatedAtMs: Date.now() };
+  const cfg = getCloudinaryConfig();
+  if (cfg) {
+    const targetFolder = `${cfg.folder}/config`;
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const signature = signCloudinaryParams(
+      {
+        folder: targetFolder,
+        invalidate: 'true',
+        overwrite: 'true',
+        public_id: CONFIG_RAW_ID,
+        timestamp,
+      },
+      cfg.apiSecret,
+    );
+    const jsonBase64 = Buffer.from(JSON.stringify(stamped), 'utf8').toString('base64');
+    const form = new URLSearchParams();
+    form.set('file', `data:application/json;base64,${jsonBase64}`);
+    form.set('api_key', cfg.apiKey);
+    form.set('timestamp', timestamp);
+    form.set('folder', targetFolder);
+    form.set('public_id', CONFIG_RAW_ID);
+    form.set('overwrite', 'true');
+    form.set('invalidate', 'true');
+    form.set('signature', signature);
+
+    const res = await fetch(
+      `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/raw/upload`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString(),
+      },
+    );
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`Failed to save store config to Cloudinary (${res.status}): ${text.slice(0, 140)}`);
+    }
+    return stamped;
+  }
+
   const tmpFile = `${STORE_STATE_FILE}.tmp`;
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.writeFileSync(tmpFile, JSON.stringify(stamped, null, 2), 'utf8');
@@ -299,21 +569,13 @@ function writeStoreState(next: StoreState): StoreState {
   return stamped;
 }
 
-function collectReferencedUploadFilenames(state: StoreState): Set<string> {
+function collectReferencedImageUrls(state: StoreState): Set<string> {
   const refs = new Set<string>();
   const addUrl = (url: unknown) => {
-    if (typeof url !== 'string') return;
-    if (url.startsWith('/uploads/')) {
-      const name = url.slice('/uploads/'.length);
-      if (SAFE_FILENAME_RE.test(name)) refs.add(name);
-    }
+    if (typeof url === 'string' && url.trim()) refs.add(url.trim());
   };
-  if (Array.isArray(state.media)) {
-    state.media.forEach((m) => addUrl(m.url));
-  }
-  if (Array.isArray(state.banners)) {
-    state.banners.forEach((b) => addUrl(b.image));
-  }
+  if (Array.isArray(state.media)) state.media.forEach((m) => addUrl(m.url));
+  if (Array.isArray(state.banners)) state.banners.forEach((b) => addUrl(b.image));
   if (Array.isArray(state.products)) {
     state.products.forEach((p) => {
       addUrl(p.image);
@@ -323,25 +585,35 @@ function collectReferencedUploadFilenames(state: StoreState): Set<string> {
   return refs;
 }
 
-function deleteUploadFileIfUnreferenced(filename: string, state: StoreState) {
-  if (!SAFE_FILENAME_RE.test(filename)) return;
-  const refs = collectReferencedUploadFilenames(state);
-  if (refs.has(filename)) return;
-  const targetPath = path.resolve(UPLOADS_DIR, filename);
-  if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) return;
-  if (fs.existsSync(targetPath)) {
-    try {
-      fs.unlinkSync(targetPath);
-    } catch {
-      // Ignore cleanup failure
+async function deleteImageUrlIfUnreferenced(url: string, state: StoreState) {
+  const refs = collectReferencedImageUrls(state);
+  if (refs.has(url)) return;
+
+  if (url.startsWith('/uploads/')) {
+    const filename = url.slice('/uploads/'.length);
+    if (!SAFE_FILENAME_RE.test(filename)) return;
+    const targetPath = path.resolve(UPLOADS_DIR, filename);
+    if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) return;
+    if (fs.existsSync(targetPath)) {
+      try {
+        fs.unlinkSync(targetPath);
+      } catch {
+        // Ignore cleanup failure
+      }
     }
+    return;
+  }
+
+  const cloudinaryCfg = getCloudinaryConfig();
+  if (cloudinaryCfg && url.startsWith('https://res.cloudinary.com/')) {
+    await destroyCloudinaryAssetByUrl(url, cloudinaryCfg);
   }
 }
 
-function sanitizeMediaItem(raw: unknown): StoredMediaAsset | null {
+async function sanitizeMediaItem(raw: unknown): Promise<StoredMediaAsset | null> {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
-  const url = materializeImageUrl(obj.url);
+  const url = await materializeImageUrl(obj.url, 'library');
   if (!url) return null;
   const safeId =
     String(obj.id || `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`)
@@ -356,7 +628,7 @@ function sanitizeMediaItem(raw: unknown): StoredMediaAsset | null {
   };
 }
 
-function sanitizeBannerItem(raw: unknown): StoredBanner | null {
+async function sanitizeBannerItem(raw: unknown): Promise<StoredBanner | null> {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   const safeId =
@@ -370,7 +642,7 @@ function sanitizeBannerItem(raw: unknown): StoredBanner | null {
     ctaLabel: String(obj.ctaLabel || 'Shop Now').slice(0, 80),
     filterCategory: String(obj.filterCategory || 'All').slice(0, 80),
     ...(typeof obj.onlyFlash === 'boolean' ? { onlyFlash: obj.onlyFlash } : {}),
-    image: materializeImageUrl(obj.image),
+    image: await materializeImageUrl(obj.image, 'banners'),
     accentBg: String(obj.accentBg || 'from-[#1C1B1A]/85 via-[#1C1B1A]/50 to-transparent').slice(
       0,
       160,
@@ -378,16 +650,18 @@ function sanitizeBannerItem(raw: unknown): StoredBanner | null {
   };
 }
 
-function sanitizeProductItem(raw: unknown): StoredProduct | null {
+async function sanitizeProductItem(raw: unknown): Promise<StoredProduct | null> {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   const safeId =
     String(obj.id || `prod-${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) ||
     `prod-${Date.now()}`;
   const rawImages = Array.isArray(obj.images)
-    ? obj.images.slice(0, 20).map(materializeImageUrl).filter(Boolean)
+    ? (
+        await Promise.all(obj.images.slice(0, 20).map((u) => materializeImageUrl(u, 'products')))
+      ).filter(Boolean)
     : [];
-  const primaryImage = materializeImageUrl(obj.image) || rawImages[0] || '';
+  const primaryImage = (await materializeImageUrl(obj.image, 'products')) || rawImages[0] || '';
   const mergedImages = Array.from(new Set([primaryImage, ...rawImages].filter(Boolean)));
   const product: StoredProduct = {
     id: safeId,
@@ -426,7 +700,45 @@ async function startServer() {
   app.disable('x-powered-by');
   app.set('trust proxy', true);
 
-  // Serve real uploaded images safely from data/uploads/
+  // Public storage status (exposes NO secrets or cloud names)
+  app.get('/api/cloudinary/status', (_req, res) => {
+    const configured = Boolean(getCloudinaryConfig());
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ configured, provider: configured ? 'cloudinary' : 'local' });
+  });
+
+  // Admin: sync/list existing images directly from Cloudinary folder
+  app.get('/api/cloudinary/resources', requireAdmin, async (_req, res) => {
+    const cfg = getCloudinaryConfig();
+    if (!cfg) {
+      res.status(503).json({
+        error: 'Cloudinary is not configured yet. Add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET in Settings -> Secrets.',
+      });
+      return;
+    }
+    try {
+      const assets = await listCloudinaryFolderAssets(cfg);
+      const current = await readStoreState();
+      const existing = Array.isArray(current.media) ? current.media : [];
+      const seenUrls = new Set(existing.map((m) => m.url));
+      const merged = [
+        ...existing,
+        ...assets.filter((a) => !seenUrls.has(a.url)),
+      ].slice(0, MAX_DATA_ITEMS);
+      const saved = await writeStoreState({
+        ...current,
+        media: merged,
+        mediaCleared: merged.length === 0,
+      });
+      res.json({ media: saved.media || [], importedCount: merged.length - existing.length });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Failed to sync images from Cloudinary.',
+      });
+    }
+  });
+
+  // Serve local fallback uploaded images safely when Cloudinary is not configured yet
   app.get('/uploads/:filename', (req, res) => {
     const filename = String(req.params.filename || '');
     if (!SAFE_FILENAME_RE.test(filename)) {
@@ -439,7 +751,7 @@ async function startServer() {
       return;
     }
     const ext = filename.split('.').pop() || 'jpg';
-    res.setHeader('Content-Type', EXT_TO_CONTENT_TYPE[ext] || 'application/octet-stream');
+    res.setHeader('Content-Type', EXT_TO_MIME[ext] || 'application/octet-stream');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     fs.createReadStream(filePath).pipe(res);
@@ -466,19 +778,40 @@ async function startServer() {
     });
   });
 
-  // Direct image upload endpoint (no Firebase Storage / Firestore)
-  app.post('/api/uploads', express.json({ limit: '10mb' }), requireAdmin, (req, res) => {
+  // Admin image upload -> Cloudinary (falls back to local disk until Cloudinary secrets are configured)
+  app.post('/api/uploads', express.json({ limit: '10mb' }), requireAdmin, async (req, res) => {
+    try {
+      const dataUrl = String(req.body?.dataUrl || '');
+      const rawFolder = String(req.body?.folder || 'library');
+      const subfolder = ['library', 'banners', 'products', 'sellers'].includes(rawFolder)
+        ? rawFolder
+        : 'library';
+      if (!dataUrl) {
+        res.status(400).json({ error: 'Image data is required.' });
+        return;
+      }
+      const saved = await storeImageDataUrl(dataUrl, subfolder);
+      res.status(201).json(saved);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to upload image.',
+      });
+    }
+  });
+
+  // Customer Website Seller Center image upload -> Cloudinary (authenticated shoppers/sellers; zero Firebase Storage)
+  app.post('/api/uploads/seller', express.json({ limit: '10mb' }), requireSignedInUser, async (req, res) => {
     try {
       const dataUrl = String(req.body?.dataUrl || '');
       if (!dataUrl) {
         res.status(400).json({ error: 'Image data is required.' });
         return;
       }
-      const saved = saveImageDataUrlToDisk(dataUrl);
+      const saved = await storeImageDataUrl(dataUrl, 'sellers');
       res.status(201).json(saved);
     } catch (err) {
       res.status(400).json({
-        error: err instanceof Error ? err.message : 'Failed to save uploaded image.',
+        error: err instanceof Error ? err.message : 'Failed to upload seller image.',
       });
     }
   });
@@ -500,23 +833,21 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  // Storefront config (banners, products, image library, vouchers, settings) — zero Firebase dependency
-  app.get('/api/store-config', (_req, res) => {
+  // Storefront config (banners, products, image library, vouchers, settings)
+  app.get('/api/store-config', async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json(readStoreState());
+    res.json(await readStoreState());
   });
 
-  app.put('/api/store-config', express.json({ limit: '16mb' }), requireAdmin, (req, res) => {
+  app.put('/api/store-config', express.json({ limit: '16mb' }), requireAdmin, async (req, res) => {
     try {
       const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
-      const current = readStoreState();
+      const current = await readStoreState();
       const next: StoreState = { ...current };
 
       if (Array.isArray(body.media)) {
-        next.media = body.media
-          .slice(0, MAX_DATA_ITEMS)
-          .map(sanitizeMediaItem)
-          .filter((item): item is StoredMediaAsset => item !== null);
+        const sanitized = await Promise.all(body.media.slice(0, MAX_DATA_ITEMS).map(sanitizeMediaItem));
+        next.media = sanitized.filter((item): item is StoredMediaAsset => item !== null);
         next.mediaCleared =
           typeof body.mediaCleared === 'boolean' ? body.mediaCleared : next.media.length === 0;
       } else if (typeof body.mediaCleared === 'boolean') {
@@ -525,10 +856,8 @@ async function startServer() {
       }
 
       if (Array.isArray(body.banners)) {
-        next.banners = body.banners
-          .slice(0, 40)
-          .map(sanitizeBannerItem)
-          .filter((item): item is StoredBanner => item !== null);
+        const sanitized = await Promise.all(body.banners.slice(0, 40).map(sanitizeBannerItem));
+        next.banners = sanitized.filter((item): item is StoredBanner => item !== null);
         next.bannersCleared =
           typeof body.bannersCleared === 'boolean' ? body.bannersCleared : next.banners.length === 0;
       } else if (typeof body.bannersCleared === 'boolean') {
@@ -537,10 +866,8 @@ async function startServer() {
       }
 
       if (Array.isArray(body.products)) {
-        next.products = body.products
-          .slice(0, MAX_DATA_ITEMS)
-          .map(sanitizeProductItem)
-          .filter((item): item is StoredProduct => item !== null);
+        const sanitized = await Promise.all(body.products.slice(0, MAX_DATA_ITEMS).map(sanitizeProductItem));
+        next.products = sanitized.filter((item): item is StoredProduct => item !== null);
         next.productsCleared =
           typeof body.productsCleared === 'boolean'
             ? body.productsCleared
@@ -558,14 +885,14 @@ async function startServer() {
         next.settings = body.settings as Record<string, unknown>;
       }
 
-      const prevRefs = collectReferencedUploadFilenames(current);
-      const saved = writeStoreState(next);
-      const nextRefs = collectReferencedUploadFilenames(saved);
-      prevRefs.forEach((filename) => {
-        if (!nextRefs.has(filename)) {
-          deleteUploadFileIfUnreferenced(filename, saved);
-        }
-      });
+      const prevRefs = collectReferencedImageUrls(current);
+      const saved = await writeStoreState(next);
+      const nextRefs = collectReferencedImageUrls(saved);
+      await Promise.allSettled(
+        Array.from(prevRefs)
+          .filter((url) => !nextRefs.has(url))
+          .map((url) => deleteImageUrlIfUnreferenced(url, saved)),
+      );
 
       res.json(saved);
     } catch (err) {
@@ -575,11 +902,11 @@ async function startServer() {
     }
   });
 
-  app.post('/api/media', express.json({ limit: '10mb' }), requireAdmin, (req, res) => {
+  app.post('/api/media', express.json({ limit: '10mb' }), requireAdmin, async (req, res) => {
     try {
-      const current = readStoreState();
+      const current = await readStoreState();
       const existingMedia = Array.isArray(current.media) ? current.media : [];
-      const sanitized = sanitizeMediaItem({
+      const sanitized = await sanitizeMediaItem({
         id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         label: req.body?.label,
         url: req.body?.url,
@@ -594,7 +921,7 @@ async function startServer() {
         0,
         MAX_DATA_ITEMS,
       );
-      const saved = writeStoreState({
+      const saved = await writeStoreState({
         ...current,
         media: nextMedia,
         mediaCleared: false,
@@ -607,38 +934,30 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/media/:id', requireAdmin, (req, res) => {
+  app.delete('/api/media/:id', requireAdmin, async (req, res) => {
     const id = String(req.params.id || '');
-    const current = readStoreState();
+    const current = await readStoreState();
     const existingMedia = Array.isArray(current.media) ? current.media : [];
     const removed = existingMedia.filter((m) => m.id === id);
     const nextMedia = existingMedia.filter((m) => m.id !== id);
-    const saved = writeStoreState({
+    const saved = await writeStoreState({
       ...current,
       media: nextMedia,
       mediaCleared: nextMedia.length === 0,
     });
-    removed.forEach((m) => {
-      if (m.url.startsWith('/uploads/')) {
-        deleteUploadFileIfUnreferenced(m.url.slice('/uploads/'.length), saved);
-      }
-    });
+    await Promise.allSettled(removed.map((m) => deleteImageUrlIfUnreferenced(m.url, saved)));
     res.json({ ok: true, media: saved.media || [], mediaCleared: Boolean(saved.mediaCleared) });
   });
 
-  app.delete('/api/media', requireAdmin, (_req, res) => {
-    const current = readStoreState();
+  app.delete('/api/media', requireAdmin, async (_req, res) => {
+    const current = await readStoreState();
     const existingMedia = Array.isArray(current.media) ? current.media : [];
-    const saved = writeStoreState({
+    const saved = await writeStoreState({
       ...current,
       media: [],
       mediaCleared: true,
     });
-    existingMedia.forEach((m) => {
-      if (m.url.startsWith('/uploads/')) {
-        deleteUploadFileIfUnreferenced(m.url.slice('/uploads/'.length), saved);
-      }
-    });
+    await Promise.allSettled(existingMedia.map((m) => deleteImageUrlIfUnreferenced(m.url, saved)));
     res.json({ ok: true, media: [], mediaCleared: true });
   });
 
@@ -674,7 +993,8 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`UGASHOPA server listening on http://localhost:${PORT}`);
+    const status = getCloudinaryConfig() ? 'Cloudinary' : 'local fallback (add CLOUDINARY_* secrets for Cloudinary)';
+    console.log(`UGASHOPA server listening on http://localhost:${PORT} — image storage: ${status}`);
   });
 }
 

@@ -22,6 +22,8 @@ interface AdminMediaLibrarySectionProps {
   onResetMediaLibrary: () => Promise<void>;
   onDeleteMediaAsset: (id: string) => Promise<void>;
   onClearMediaLibrary: () => Promise<void>;
+  onSyncCloudinary: () => Promise<void>;
+  cloudinaryConfigured: boolean | null;
 }
 
 const MEDIA_CATEGORIES = [
@@ -52,6 +54,8 @@ export const AdminMediaLibrarySection: React.FC<AdminMediaLibrarySectionProps> =
   onResetMediaLibrary,
   onDeleteMediaAsset,
   onClearMediaLibrary,
+  onSyncCloudinary,
+  cloudinaryConfigured,
 }) => {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
@@ -60,6 +64,7 @@ export const AdminMediaLibrarySection: React.FC<AdminMediaLibrarySectionProps> =
   const [urlInput, setUrlInput] = useState('');
   const [copiedId, setCopiedId] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [syncingCloudinary, setSyncingCloudinary] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [confirmClearMode, setConfirmClearMode] = useState<'none' | 'all' | 'filtered'>('none');
   const [clearing, setClearing] = useState(false);
@@ -203,6 +208,24 @@ export const AdminMediaLibrarySection: React.FC<AdminMediaLibrarySectionProps> =
               <span>Delete All Images</span>
             </button>
           )}
+          {cloudinaryConfigured && (
+            <button
+              type="button"
+              disabled={syncingCloudinary}
+              onClick={async () => {
+                setSyncingCloudinary(true);
+                try {
+                  await onSyncCloudinary();
+                } finally {
+                  setSyncingCloudinary(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
+            >
+              <RotateCcw className={`w-3.5 h-3.5 ${syncingCloudinary ? 'animate-spin' : ''}`} />
+              <span>{syncingCloudinary ? 'Syncing...' : 'Sync from Cloudinary'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onResetMediaLibrary}
@@ -213,6 +236,17 @@ export const AdminMediaLibrarySection: React.FC<AdminMediaLibrarySectionProps> =
           </button>
         </div>
       </div>
+
+      {cloudinaryConfigured === true && (
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-900">
+          <strong>Cloudinary connected:</strong> Uploaded images are stored in Cloudinary and served to both the customer website and admin panel.
+        </div>
+      )}
+      {cloudinaryConfigured === false && (
+        <div className="rounded-md border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
+          <strong>Cloudinary setup needed:</strong> Add <code>CLOUDINARY_CLOUD_NAME</code>, <code>CLOUDINARY_API_KEY</code>, and <code>CLOUDINARY_API_SECRET</code> in <strong>both Vercel projects (Environment Variables)</strong> and <strong>Settings → Secrets</strong> so images upload straight to Cloudinary and sync between your Admin Panel and Customer Website.
+        </div>
+      )}
 
       {confirmClearMode !== 'none' && (
         <div className="bg-rose-50 border border-rose-200 rounded-md p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">

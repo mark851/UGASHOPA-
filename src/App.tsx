@@ -53,7 +53,7 @@ import {
   testConnection,
 } from './lib/firebase';
 import { readLocalStoreConfig, subscribeStoreConfigUpdates } from './lib/localStoreDb';
-import { fetchServerStoreConfig } from './lib/mediaApi';
+import { fetchServerStoreConfig, uploadSellerImageToServer } from './lib/mediaApi';
 import {
   DEFAULT_SETTINGS,
   parseSellerListingDoc,
@@ -979,9 +979,17 @@ export default function App() {
     if (!user) return;
     const listingId = existingId || `sell_${Date.now()}`;
     const path = `sellerListings/${listingId}`;
-    const cleanImages = Array.from(
+    const rawCleanImages = Array.from(
       new Set([payload.image, ...(payload.images || [])].map((u) => u.trim()).filter(Boolean)),
     ).slice(0, 5);
+    const idToken = await user.getIdToken().catch(() => undefined);
+    const cleanImages = await Promise.all(
+      rawCleanImages.map(async (img) => {
+        if (!img.startsWith('data:image/')) return img;
+        const uploadedUrl = await uploadSellerImageToServer(img, payload.name, idToken);
+        return uploadedUrl || img;
+      }),
+    );
     const cleanVariants = (payload.variants || [])
       .filter((v) => v.label.trim().length > 0)
       .slice(0, 12)

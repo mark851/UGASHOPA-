@@ -38,8 +38,10 @@ import { readLocalStoreConfig } from './lib/localStoreDb';
 import {
   addServerMediaAsset,
   clearServerMediaLibrary,
+  fetchImageStorageStatus,
   fetchServerStoreConfig,
   saveServerStoreConfig,
+  syncCloudinaryLibrary,
   uploadImageToServer,
 } from './lib/mediaApi';
 import {
@@ -105,6 +107,7 @@ export default function AdminApp() {
   const [cloudReviews, setCloudReviews] = useState<ProductReview[]>([]);
   const [toastMsg, setToastMsg] = useState('');
   const [connectionChecked, setConnectionChecked] = useState(false);
+  const [cloudinaryConfigured, setCloudinaryConfigured] = useState<boolean | null>(null);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -142,11 +145,15 @@ export default function AdminApp() {
     let active = true;
 
     const loadAdminCatalog = async () => {
-      const [idbCache, serverState] = await Promise.all([
+      const [idbCache, serverState, storageStatus] = await Promise.all([
         readLocalStoreConfig(),
         fetchServerStoreConfig(),
+        fetchImageStorageStatus(),
       ]);
       if (!active) return;
+      if (storageStatus) {
+        setCloudinaryConfigured(storageStatus.configured);
+      }
 
       const localMerged = { ...(initialCache || {}), ...(idbCache || {}) };
       const hasServer = Boolean(
@@ -333,10 +340,14 @@ export default function AdminApp() {
 
   // --- Image, Banner, Product, Voucher, Settings handlers (NO Firebase Firestore!) ---
 
-  const resolveUploadedImageUrl = async (dataUrl: string, filename?: string): Promise<string> => {
+  const resolveUploadedImageUrl = async (
+    dataUrl: string,
+    filename?: string,
+    folder: 'library' | 'banners' | 'products' | 'sellers' = 'library',
+  ): Promise<string> => {
     if (!dataUrl || !dataUrl.startsWith('data:image/')) return dataUrl;
     const token = await getAdminIdToken();
-    const uploadedUrl = await uploadImageToServer(dataUrl, filename, token);
+    const uploadedUrl = await uploadImageToServer(dataUrl, filename, token, folder);
     return uploadedUrl || dataUrl;
   };
 
@@ -344,10 +355,10 @@ export default function AdminApp() {
     const token = await getAdminIdToken();
     const resolved = await Promise.all(
       next.map(async (item) => {
-        const primary = item.image ? await resolveUploadedImageUrl(item.image, item.name) : '';
+        const primary = item.image ? await resolveUploadedImageUrl(item.image, item.name, 'products') : '';
         const gallery = Array.isArray(item.images)
           ? await Promise.all(
-              item.images.map((url) => resolveUploadedImageUrl(url, item.name)),
+              item.images.map((url) => resolveUploadedImageUrl(url, item.name, 'products')),
             )
           : undefined;
         return {
@@ -382,7 +393,7 @@ export default function AdminApp() {
     const token = await getAdminIdToken();
     const resolved = await Promise.all(
       next.map(async (slide) => {
-        const safeImg = slide.image ? await resolveUploadedImageUrl(slide.image, slide.title) : '';
+        const safeImg = slide.image ? await resolveUploadedImageUrl(slide.image, slide.title, 'banners') : '';
         return {
           ...slide,
           id: sanitizeFirestoreId(slide.id, 'slide'),
@@ -488,7 +499,11 @@ export default function AdminApp() {
     if (serverRes) {
       setMediaLibrary(serverRes.media);
       writeStoreConfigCache({ media: serverRes.media, mediaCleared: false });
-      showToast('Image uploaded to storefront library');
+      showToast(
+        cloudinaryConfigured
+          ? 'Image uploaded to Cloudinary'
+          : 'Image uploaded to storefront library',
+      );
       return;
     }
 
@@ -515,6 +530,23 @@ export default function AdminApp() {
       return;
     }
     await syncMedia(next, 'Image deleted from library');
+  };
+
+  const handleSyncCloudinary = async () => {
+    const token = await getAdminIdToken();
+    const res = await syncCloudinaryLibrary(token);
+    if (!res.ok) {
+      showToast(res.error || 'Could not sync from Cloudinary');
+      return;
+    }
+    const nextMedia = res.media || [];
+    setMediaLibrary(nextMedia);
+    writeStoreConfigCache({ media: nextMedia, mediaCleared: nextMedia.length === 0 });
+    showToast(
+      res.importedCount && res.importedCount > 0
+        ? `Imported ${res.importedCount} image${res.importedCount === 1 ? '' : 's'} from Cloudinary`
+        : 'Library is already synced with Cloudinary',
+    );
   };
 
   const handleSaveSettings = async (next: StoreSettings) => {
@@ -595,7 +627,7 @@ export default function AdminApp() {
       if (image) {
         const compressed = await recompressDataUrl(image, 1080, 0.8, 820000);
         const token = await getAdminIdToken();
-        const uploadedUrl = await uploadImageToServer(compressed, listingId, token);
+        const uploadedUrl = await uploadImageToServer(compressed, listingId, token, 'sellers');
         safeImage = uploadedUrl || compressed;
       }
       await updateDoc(doc(db, 'sellerListings', listingId), {
@@ -671,6 +703,8 @@ export default function AdminApp() {
         onClearMediaLibrary={handleClearMediaLibrary}
         onAddMediaAsset={handleAddMediaAsset}
         onDeleteMediaAsset={handleDeleteMediaAsset}
+        onSyncCloudinary={handleSyncCloudinary}
+        cloudinaryConfigured={cloudinaryConfigured}
         onDeleteReview={handleDeleteReview}
         onSaveSettings={handleSaveSettings}
       />

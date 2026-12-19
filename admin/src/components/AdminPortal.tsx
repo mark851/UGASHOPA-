@@ -90,6 +90,8 @@ interface AdminPortalProps {
   onClearMediaLibrary: () => Promise<void>;
   onAddMediaAsset: (asset: Omit<MediaAsset, 'id' | 'createdAtMs'>) => Promise<void>;
   onDeleteMediaAsset: (id: string) => Promise<void>;
+  onSyncCloudinary: () => Promise<void>;
+  cloudinaryConfigured: boolean | null;
   onDeleteReview: (reviewId: string) => Promise<void>;
   onSaveSettings: (next: StoreSettings) => Promise<void>;
 }
@@ -123,6 +125,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   onClearMediaLibrary,
   onAddMediaAsset,
   onDeleteMediaAsset,
+  onSyncCloudinary,
+  cloudinaryConfigured,
   onDeleteReview,
   onSaveSettings,
 }) => {
@@ -478,6 +482,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               onResetMediaLibrary={onResetMediaLibrary}
               onDeleteMediaAsset={onDeleteMediaAsset}
               onClearMediaLibrary={onClearMediaLibrary}
+              onSyncCloudinary={onSyncCloudinary}
+              cloudinaryConfigured={cloudinaryConfigured}
             />
           )}
 
