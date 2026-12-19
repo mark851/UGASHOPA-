@@ -839,11 +839,28 @@ async function startServer() {
     res.json(await readStoreState());
   });
 
-  app.put('/api/store-config', express.json({ limit: '16mb' }), requireAdmin, async (req, res) => {
+  const handleSaveStoreConfig = async (req: Request, res: Response) => {
     try {
       const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
       const current = await readStoreState();
       const next: StoreState = { ...current };
+
+      if (body.deleteProductId && typeof body.deleteProductId === 'string') {
+        const targetId = body.deleteProductId.trim();
+        const existingProducts = Array.isArray(current.products) ? current.products : [];
+        next.products = existingProducts.filter((p) => String(p.id || '') !== targetId);
+        next.productsCleared = next.products.length === 0;
+      } else if (Array.isArray(body.products)) {
+        const sanitized = await Promise.all(body.products.slice(0, MAX_DATA_ITEMS).map(sanitizeProductItem));
+        next.products = sanitized.filter((item): item is StoredProduct => item !== null);
+        next.productsCleared =
+          typeof body.productsCleared === 'boolean'
+            ? body.productsCleared
+            : next.products.length === 0;
+      } else if (typeof body.productsCleared === 'boolean') {
+        next.productsCleared = body.productsCleared;
+        if (body.productsCleared) next.products = [];
+      }
 
       if (Array.isArray(body.media)) {
         const sanitized = await Promise.all(body.media.slice(0, MAX_DATA_ITEMS).map(sanitizeMediaItem));
@@ -863,18 +880,6 @@ async function startServer() {
       } else if (typeof body.bannersCleared === 'boolean') {
         next.bannersCleared = body.bannersCleared;
         if (body.bannersCleared) next.banners = [];
-      }
-
-      if (Array.isArray(body.products)) {
-        const sanitized = await Promise.all(body.products.slice(0, MAX_DATA_ITEMS).map(sanitizeProductItem));
-        next.products = sanitized.filter((item): item is StoredProduct => item !== null);
-        next.productsCleared =
-          typeof body.productsCleared === 'boolean'
-            ? body.productsCleared
-            : next.products.length === 0;
-      } else if (typeof body.productsCleared === 'boolean') {
-        next.productsCleared = body.productsCleared;
-        if (body.productsCleared) next.products = [];
       }
 
       if (Array.isArray(body.vouchers)) {
@@ -900,10 +905,61 @@ async function startServer() {
         error: err instanceof Error ? err.message : 'Failed to save storefront configuration.',
       });
     }
+  };
+
+  app.put('/api/store-config', express.json({ limit: '16mb' }), requireAdmin, handleSaveStoreConfig);
+  app.post('/api/store-config', express.json({ limit: '16mb' }), requireAdmin, handleSaveStoreConfig);
+  app.patch('/api/store-config', express.json({ limit: '16mb' }), requireAdmin, handleSaveStoreConfig);
+
+  app.delete('/api/store-config', express.json({ limit: '1mb' }), requireAdmin, async (req, res) => {
+    try {
+      const productId = String(req.query.productId || req.body?.productId || '').trim();
+      if (!productId) {
+        res.status(400).json({ error: 'productId is required.' });
+        return;
+      }
+      const current = await readStoreState();
+      const existingProducts = Array.isArray(current.products) ? current.products : [];
+      const nextProducts = existingProducts.filter((p) => String(p.id || '') !== productId);
+      const prevRefs = collectReferencedImageUrls(current);
+      const saved = await writeStoreState({
+        ...current,
+        products: nextProducts,
+        productsCleared: nextProducts.length === 0,
+      });
+      const nextRefs = collectReferencedImageUrls(saved);
+      await Promise.allSettled(
+        Array.from(prevRefs)
+          .filter((url) => !nextRefs.has(url))
+          .map((url) => deleteImageUrlIfUnreferenced(url, saved)),
+      );
+      res.json(saved);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to delete product.',
+      });
+    }
   });
+
+  const handleClearMediaLibrary = async (_req: Request, res: Response) => {
+    const current = await readStoreState();
+    const existingMedia = Array.isArray(current.media) ? current.media : [];
+    const saved = await writeStoreState({
+      ...current,
+      media: [],
+      mediaCleared: true,
+    });
+    await Promise.allSettled(existingMedia.map((m) => deleteImageUrlIfUnreferenced(m.url, saved)));
+    res.json({ ok: true, media: [], mediaCleared: true });
+  };
 
   app.post('/api/media', express.json({ limit: '10mb' }), requireAdmin, async (req, res) => {
     try {
+      const overrideMethod = String(req.headers['x-http-method-override'] || '').trim().toUpperCase();
+      if (overrideMethod === 'DELETE' || String(req.body?._method || '').toUpperCase() === 'DELETE') {
+        await handleClearMediaLibrary(req, res);
+        return;
+      }
       const current = await readStoreState();
       const existingMedia = Array.isArray(current.media) ? current.media : [];
       const sanitized = await sanitizeMediaItem({
@@ -934,7 +990,7 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/media/:id', requireAdmin, async (req, res) => {
+  const handleDeleteMediaById = async (req: Request, res: Response) => {
     const id = String(req.params.id || '');
     const current = await readStoreState();
     const existingMedia = Array.isArray(current.media) ? current.media : [];
@@ -947,19 +1003,12 @@ async function startServer() {
     });
     await Promise.allSettled(removed.map((m) => deleteImageUrlIfUnreferenced(m.url, saved)));
     res.json({ ok: true, media: saved.media || [], mediaCleared: Boolean(saved.mediaCleared) });
-  });
+  };
 
-  app.delete('/api/media', requireAdmin, async (_req, res) => {
-    const current = await readStoreState();
-    const existingMedia = Array.isArray(current.media) ? current.media : [];
-    const saved = await writeStoreState({
-      ...current,
-      media: [],
-      mediaCleared: true,
-    });
-    await Promise.allSettled(existingMedia.map((m) => deleteImageUrlIfUnreferenced(m.url, saved)));
-    res.json({ ok: true, media: [], mediaCleared: true });
-  });
+  app.delete('/api/media/:id', requireAdmin, handleDeleteMediaById);
+  app.post('/api/media/:id', requireAdmin, handleDeleteMediaById);
+
+  app.delete('/api/media', requireAdmin, handleClearMediaLibrary);
 
   // Redirect bare /admin -> /admin/
   app.use((req, res, next) => {

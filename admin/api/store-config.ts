@@ -18,7 +18,7 @@ import {
 } from './_cloudinary';
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
-  if (applyCors(req, res, 'GET, PUT, OPTIONS')) return;
+  if (applyCors(req, res, 'GET, PUT, POST, PATCH, DELETE, OPTIONS')) return;
 
   const cfg = getCloudinaryConfig();
 
@@ -32,7 +32,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     return;
   }
 
-  if (req.method === 'PUT') {
+  if (req.method === 'PUT' || req.method === 'POST' || req.method === 'PATCH') {
     if (!(await requireAdmin(req, res))) return;
     if (!cfg) {
       sendJson(res, 503, {
@@ -45,6 +45,25 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const body = await readJsonBody(req);
       const current = await readStoreStateFromCloudinary(cfg);
       const next: StoreState = { ...current };
+
+      if (body.deleteProductId && typeof body.deleteProductId === 'string') {
+        const targetId = body.deleteProductId.trim();
+        const existingProducts = Array.isArray(current.products) ? current.products : [];
+        next.products = existingProducts.filter((p) => String(p.id || '') !== targetId);
+        next.productsCleared = next.products.length === 0;
+      } else if (Array.isArray(body.products)) {
+        const sanitized = await Promise.all(
+          body.products.slice(0, MAX_DATA_ITEMS).map((p) => sanitizeProductItem(p, cfg)),
+        );
+        next.products = sanitized.filter((item): item is NonNullable<typeof item> => item !== null);
+        next.productsCleared =
+          typeof body.productsCleared === 'boolean'
+            ? body.productsCleared
+            : next.products.length === 0;
+      } else if (typeof body.productsCleared === 'boolean') {
+        next.productsCleared = body.productsCleared;
+        if (body.productsCleared) next.products = [];
+      }
 
       if (Array.isArray(body.media)) {
         const sanitized = await Promise.all(
@@ -72,20 +91,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         if (body.bannersCleared) next.banners = [];
       }
 
-      if (Array.isArray(body.products)) {
-        const sanitized = await Promise.all(
-          body.products.slice(0, MAX_DATA_ITEMS).map((p) => sanitizeProductItem(p, cfg)),
-        );
-        next.products = sanitized.filter((item): item is NonNullable<typeof item> => item !== null);
-        next.productsCleared =
-          typeof body.productsCleared === 'boolean'
-            ? body.productsCleared
-            : next.products.length === 0;
-      } else if (typeof body.productsCleared === 'boolean') {
-        next.productsCleared = body.productsCleared;
-        if (body.productsCleared) next.products = [];
-      }
-
       if (Array.isArray(body.vouchers)) next.vouchers = body.vouchers.slice(0, 60);
       if (body.settings && typeof body.settings === 'object' && !Array.isArray(body.settings)) {
         next.settings = body.settings as Record<string, unknown>;
@@ -103,6 +108,45 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     } catch (err) {
       sendJson(res, 400, {
         error: err instanceof Error ? err.message : 'Failed to save storefront configuration.',
+      });
+    }
+    return;
+  }
+
+  if (req.method === 'DELETE') {
+    if (!(await requireAdmin(req, res))) return;
+    if (!cfg) {
+      sendJson(res, 503, { error: 'Cloudinary is not configured yet.' });
+      return;
+    }
+    try {
+      const body = await readJsonBody(req);
+      const rawProductId = req.query?.productId ?? body.productId;
+      const productId = Array.isArray(rawProductId)
+        ? String(rawProductId[0] || '').trim()
+        : String(rawProductId || '').trim();
+      if (!productId) {
+        sendJson(res, 400, { error: 'productId is required.' });
+        return;
+      }
+      const current = await readStoreStateFromCloudinary(cfg);
+      const existingProducts = Array.isArray(current.products) ? current.products : [];
+      const nextProducts = existingProducts.filter((p) => String(p.id || '') !== productId);
+      const prevRefs = collectReferencedImageUrls(current);
+      const saved = await writeStoreStateToCloudinary(
+        { ...current, products: nextProducts, productsCleared: nextProducts.length === 0 },
+        cfg,
+      );
+      const nextRefs = collectReferencedImageUrls(saved);
+      await Promise.allSettled(
+        Array.from(prevRefs)
+          .filter((url) => !nextRefs.has(url) && url.startsWith('https://res.cloudinary.com/'))
+          .map((url) => destroyCloudinaryAssetByUrl(url, cfg)),
+      );
+      sendJson(res, 200, saved);
+    } catch (err) {
+      sendJson(res, 400, {
+        error: err instanceof Error ? err.message : 'Failed to delete product.',
       });
     }
     return;

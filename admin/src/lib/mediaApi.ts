@@ -44,11 +44,20 @@ export async function saveServerStoreConfig(
   idToken?: string,
 ): Promise<StoreConfigCache | null> {
   try {
-    const res = await fetch('/api/store-config', {
+    const headers = await authHeaders(idToken);
+    const body = JSON.stringify(patch);
+    let res = await fetch('/api/store-config', {
       method: 'PUT',
-      headers: await authHeaders(idToken),
-      body: JSON.stringify(patch),
+      headers,
+      body,
     });
+    if (res.status === 405) {
+      res = await fetch('/api/store-config', {
+        method: 'POST',
+        headers,
+        body,
+      });
+    }
     if (!res.ok) return null;
     return (await res.json()) as StoreConfigCache;
   } catch {
@@ -144,10 +153,19 @@ export async function deleteServerMediaAsset(
   idToken?: string,
 ): Promise<{ media: MediaAsset[]; mediaCleared: boolean } | null> {
   try {
-    const res = await fetch(`/api/media/${encodeURIComponent(id)}`, {
+    const headers = await authHeaders(idToken);
+    const url = `/api/media/${encodeURIComponent(id)}`;
+    let res = await fetch(url, {
       method: 'DELETE',
-      headers: await authHeaders(idToken),
+      headers,
     });
+    if (res.status === 405) {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { ...headers, 'X-HTTP-Method-Override': 'DELETE' },
+        body: JSON.stringify({ _method: 'DELETE' }),
+      });
+    }
     if (!res.ok) return null;
     return (await res.json()) as { media: MediaAsset[]; mediaCleared: boolean };
   } catch {
@@ -157,10 +175,18 @@ export async function deleteServerMediaAsset(
 
 export async function clearServerMediaLibrary(idToken?: string): Promise<boolean> {
   try {
-    const res = await fetch('/api/media', {
+    const headers = await authHeaders(idToken);
+    let res = await fetch('/api/media', {
       method: 'DELETE',
-      headers: await authHeaders(idToken),
+      headers,
     });
+    if (res.status === 405) {
+      res = await fetch('/api/media', {
+        method: 'POST',
+        headers: { ...headers, 'X-HTTP-Method-Override': 'DELETE' },
+        body: JSON.stringify({ _method: 'DELETE' }),
+      });
+    }
     return res.ok;
   } catch {
     return false;

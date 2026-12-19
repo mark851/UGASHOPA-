@@ -26,9 +26,18 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     return;
   }
 
-  if (req.method === 'POST') {
+  const overrideMethod =
+    String(req.headers['x-http-method-override'] || '').trim().toUpperCase();
+  const bodyForMethod = req.method === 'POST' ? await readJsonBody(req) : {};
+  const effectiveMethod =
+    req.method === 'POST' &&
+    (overrideMethod === 'DELETE' || String(bodyForMethod._method || '').toUpperCase() === 'DELETE')
+      ? 'DELETE'
+      : req.method;
+
+  if (effectiveMethod === 'POST') {
     try {
-      const body = await readJsonBody(req);
+      const body = bodyForMethod;
       const current = await readStoreStateFromCloudinary(cfg);
       const existingMedia = Array.isArray(current.media) ? current.media : [];
       const sanitized = await sanitizeMediaItem(
@@ -62,7 +71,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     return;
   }
 
-  if (req.method === 'DELETE') {
+  if (effectiveMethod === 'DELETE') {
     try {
       const current = await readStoreStateFromCloudinary(cfg);
       const existingMedia = Array.isArray(current.media) ? current.media : [];

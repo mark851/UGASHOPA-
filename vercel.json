@@ -4,7 +4,19 @@
   "framework": "vite",
   "rewrites": [
     {
-      "source": "/((?!api/|uploads/|downloads/|assets/).*)",
+      "source": "/admin",
+      "destination": "/admin/index.html"
+    },
+    {
+      "source": "/admin/",
+      "destination": "/admin/index.html"
+    },
+    {
+      "source": "/admin/((?!assets/|images/).*)",
+      "destination": "/admin/index.html"
+    },
+    {
+      "source": "/((?!api(?:/|$)|uploads/|downloads/|assets/|images/|admin(?:/|$)).*)",
       "destination": "/index.html"
     }
   ]

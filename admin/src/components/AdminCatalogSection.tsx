@@ -46,6 +46,7 @@ export const AdminCatalogSection: React.FC<AdminCatalogSectionProps> = ({
   const [newImageUrlInput, setNewImageUrlInput] = useState('');
   const [isNew, setIsNew] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [deletingProductId, setDeletingProductId] = useState<string | null>(null);
   const [confirmClearLibrary, setConfirmClearLibrary] = useState(false);
   const [formError, setFormError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
@@ -79,8 +80,14 @@ export const AdminCatalogSection: React.FC<AdminCatalogSectionProps> = ({
   };
 
   const handleDeleteProduct = async (productId: string) => {
-    const next = products.filter((p) => p.id !== productId);
-    await onSaveProducts(next);
+    if (deletingProductId) return;
+    setDeletingProductId(productId);
+    try {
+      const next = products.filter((p) => p.id !== productId);
+      await onSaveProducts(next);
+    } finally {
+      setDeletingProductId((prev) => (prev === productId ? null : prev));
+    }
   };
 
   const openNewProductModal = () => {
@@ -360,8 +367,9 @@ export const AdminCatalogSection: React.FC<AdminCatalogSectionProps> = ({
                       </button>
                       <button
                         type="button"
+                        disabled={deletingProductId === p.id}
                         onClick={() => handleDeleteProduct(p.id)}
-                        className="p-1.5 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                        className="p-1.5 text-rose-600 hover:bg-rose-50 disabled:opacity-50 rounded cursor-pointer"
                         aria-label="Delete product"
                       >
                         <Trash2 className="w-3.5 h-3.5" />

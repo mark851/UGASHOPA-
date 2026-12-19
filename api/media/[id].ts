@@ -12,8 +12,8 @@ import {
 } from '../_cloudinary';
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
-  if (applyCors(req, res, 'DELETE, OPTIONS')) return;
-  if (req.method !== 'DELETE') {
+  if (applyCors(req, res, 'DELETE, POST, OPTIONS')) return;
+  if (req.method !== 'DELETE' && req.method !== 'POST') {
     sendJson(res, 405, { error: 'Method not allowed' });
     return;
   }
