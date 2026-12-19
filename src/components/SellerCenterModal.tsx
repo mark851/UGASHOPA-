@@ -26,7 +26,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { CATEGORIES, DEFAULT_MEDIA_LIBRARY, formatUGX, UGANDA_DELIVERY_RATES } from '../data/catalog';
+import { CATEGORIES, DEFAULT_MEDIA_LIBRARY, formatUGX, UGANDA_DELIVERY_RATES } from '../lib/catalog';
 import {
   MediaAsset,
   ProductAudience,

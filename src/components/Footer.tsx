@@ -1,6 +1,6 @@
 import React from 'react';
 import { Download, MessageCircle, Store } from 'lucide-react';
-import { WHATSAPP_NUMBER } from '../data/catalog';
+import { WHATSAPP_NUMBER } from '../lib/catalog';
 import { AccountTab } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 

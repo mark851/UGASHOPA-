@@ -9,7 +9,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { formatUGX, UGANDA_DELIVERY_RATES, WHATSAPP_NUMBER } from '../data/catalog';
+import { formatUGX, UGANDA_DELIVERY_RATES, WHATSAPP_NUMBER } from '../lib/catalog';
 import { groupItemsBySellerWhatsApp } from '../lib/storeUtils';
 import { CartItem, DeliveryMethod, Order, PaymentMethod, PromoVoucher, UserAddress } from '../types';
 

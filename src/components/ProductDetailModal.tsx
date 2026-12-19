@@ -17,7 +17,7 @@ import {
   Truck,
   X,
 } from 'lucide-react';
-import { formatUGX, UGANDA_DELIVERY_RATES, WHATSAPP_NUMBER } from '../data/catalog';
+import { formatUGX, UGANDA_DELIVERY_RATES, WHATSAPP_NUMBER } from '../lib/catalog';
 import { formatWhatsAppPhone } from '../lib/storeUtils';
 import { Product, ProductReview } from '../types';
 

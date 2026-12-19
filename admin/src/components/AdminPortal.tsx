@@ -21,7 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { ADMIN_EMAIL } from '../lib/firebase';
-import { HeroSlide } from '../data/catalog';
+import { HeroSlide } from '../lib/catalog';
 import {
   MediaAsset,
   Order,

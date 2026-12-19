@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { MessageCircle, Save, Star, Trash2, Users } from 'lucide-react';
-import { formatUGX } from '../data/catalog';
+import { formatUGX } from '../lib/catalog';
 import { Order, Product, ProductReview, StoreSettings } from '../types';
 
 interface AdminCustomersSectionProps {

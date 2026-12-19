@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Download, MessageCircle, Search, Truck } from 'lucide-react';
-import { formatUGX } from '../data/catalog';
+import { formatUGX } from '../lib/catalog';
 import { Order, OrderStatus } from '../types';
 
 interface AdminOrdersSectionProps {

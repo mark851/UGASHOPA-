@@ -9,7 +9,7 @@ import {
   Star,
   TrendingUp,
 } from 'lucide-react';
-import { formatUGX } from '../data/catalog';
+import { formatUGX } from '../lib/catalog';
 import { Order, Product, ProductReview } from '../types';
 
 interface AdminOverviewSectionProps {

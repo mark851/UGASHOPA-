@@ -1,6 +1,6 @@
 import React from 'react';
 import { Filter, RotateCcw, ShoppingBag, SlidersHorizontal, Star, Store, Truck, ShieldCheck, Zap } from 'lucide-react';
-import { CATEGORIES, formatUGX } from '../data/catalog';
+import { CATEGORIES, formatUGX } from '../lib/catalog';
 import { CartItem, Product } from '../types';
 import { ProductCard } from './ProductCard';
 

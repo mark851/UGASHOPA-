@@ -10,7 +10,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { CATEGORIES, formatUGX, HeroSlide } from '../data/catalog';
+import { CATEGORIES, formatUGX, HeroSlide } from '../lib/catalog';
 import { compressImageFile } from '../lib/imageUtils';
 import { MediaAsset, PromoVoucher } from '../types';
 

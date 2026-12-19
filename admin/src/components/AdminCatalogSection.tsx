@@ -12,7 +12,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { CATEGORIES, formatUGX } from '../data/catalog';
+import { CATEGORIES, formatUGX } from '../lib/catalog';
 import { compressImageFile } from '../lib/imageUtils';
 import { MediaAsset, Product } from '../types';
 

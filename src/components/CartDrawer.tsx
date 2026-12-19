@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { MessageCircle, Minus, Plus, ShoppingBag, Tag, Trash2, X } from 'lucide-react';
-import { formatUGX, VOUCHERS, WHATSAPP_NUMBER } from '../data/catalog';
+import { formatUGX, VOUCHERS, WHATSAPP_NUMBER } from '../lib/catalog';
 import { groupItemsBySellerWhatsApp } from '../lib/storeUtils';
 import { CartItem, PromoVoucher } from '../types';
 

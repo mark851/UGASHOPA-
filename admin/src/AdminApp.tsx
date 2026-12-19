@@ -20,7 +20,7 @@ import {
   PRODUCTS,
   SEEDED_REVIEWS,
   VOUCHERS,
-} from './data/catalog';
+} from './lib/catalog';
 import {
   ADMIN_EMAIL,
   auth,

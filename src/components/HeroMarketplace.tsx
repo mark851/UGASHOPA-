@@ -14,7 +14,7 @@ import {
   Watch,
   Zap,
 } from 'lucide-react';
-import { CATEGORIES, HeroSlide, WHATSAPP_NUMBER } from '../data/catalog';
+import { CATEGORIES, HeroSlide, WHATSAPP_NUMBER } from '../lib/catalog';
 import { CategoryIcon } from './CategoryIcon';
 
 interface HeroMarketplaceProps {

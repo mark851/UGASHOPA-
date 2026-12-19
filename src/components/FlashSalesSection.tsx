@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronRight, ShoppingBag, Star, Zap } from 'lucide-react';
-import { formatUGX } from '../data/catalog';
+import { formatUGX } from '../lib/catalog';
 import { Product } from '../types';
 
 interface FlashSalesSectionProps {

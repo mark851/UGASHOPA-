@@ -15,7 +15,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { formatUGX } from '../data/catalog';
+import { formatUGX } from '../lib/catalog';
 import { compressImageFile } from '../lib/imageUtils';
 import { SellerListing, SellerListingStatus } from '../types';
 

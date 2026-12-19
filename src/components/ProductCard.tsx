@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Heart, Minus, Plus, ShieldCheck, ShoppingBag, Star, Truck } from 'lucide-react';
-import { formatUGX } from '../data/catalog';
+import { formatUGX } from '../lib/catalog';
 import { Product } from '../types';
 
 interface ProductCardProps {

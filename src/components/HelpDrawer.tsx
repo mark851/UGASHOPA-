@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { HelpCircle, MessageCircle, RotateCcw, Search, ShieldCheck, Truck, X } from 'lucide-react';
-import { formatUGX, UGANDA_DELIVERY_RATES, WHATSAPP_NUMBER } from '../data/catalog';
+import { formatUGX, UGANDA_DELIVERY_RATES, WHATSAPP_NUMBER } from '../lib/catalog';
 import { formatWhatsAppPhone } from '../lib/storeUtils';
 import { Order } from '../types';
 

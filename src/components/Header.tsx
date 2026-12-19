@@ -17,7 +17,7 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react';
-import { formatUGX } from '../data/catalog';
+import { formatUGX } from '../lib/catalog';
 import { AccountTab, Product } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 

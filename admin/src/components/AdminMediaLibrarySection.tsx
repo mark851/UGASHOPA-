@@ -10,7 +10,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { HeroSlide } from '../data/catalog';
+import { HeroSlide } from '../lib/catalog';
 import { compressImageFile } from '../lib/imageUtils';
 import { MediaAsset, Product } from '../types';
 

@@ -1,5 +1,5 @@
 import { Timestamp } from 'firebase/firestore';
-import { HeroSlide, WHATSAPP_NUMBER } from '../data/catalog';
+import { HeroSlide, WHATSAPP_NUMBER } from './catalog';
 import { broadcastStoreConfigUpdate, saveLocalStoreConfig } from './localStoreDb';
 import {
   MediaAsset,
