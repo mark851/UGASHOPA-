@@ -1,13 +1,13 @@
 import {
   applyCors,
-  ApiRequest,
-  ApiResponse,
+  type ApiRequest,
+  type ApiResponse,
   getCloudinaryConfig,
   readJsonBody,
   requireSignedInUser,
   sendJson,
   uploadImageDataUrlToCloudinary,
-} from '../_cloudinary';
+} from '../_cloudinary.js';
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (applyCors(req, res, 'POST, OPTIONS')) return;

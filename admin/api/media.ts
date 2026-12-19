@@ -1,7 +1,7 @@
 import {
   applyCors,
-  ApiRequest,
-  ApiResponse,
+  type ApiRequest,
+  type ApiResponse,
   collectReferencedImageUrls,
   destroyCloudinaryAssetByUrl,
   getCloudinaryConfig,
@@ -12,7 +12,7 @@ import {
   sanitizeMediaItem,
   sendJson,
   writeStoreStateToCloudinary,
-} from './_cloudinary';
+} from './_cloudinary.js';
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (applyCors(req, res, 'POST, DELETE, OPTIONS')) return;
