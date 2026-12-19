@@ -235,6 +235,14 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const errorBannerRef = useRef<HTMLDivElement>(null);
+
+  const showFormError = (msg: string) => {
+    setErrorMsg(msg);
+    window.setTimeout(() => {
+      errorBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 30);
+  };
 
   const metrics = useMemo(() => {
     const live = myListings.filter((l) => l.status === 'approved').length;
@@ -467,8 +475,27 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
       );
       resetForm();
       setTab('listings');
-    } catch {
-      setErrorMsg('Could not submit product for review. Please check your details and try again.');
+    } catch (err) {
+      console.error('Seller submission failed:', err);
+      const raw = err instanceof Error ? err.message : String(err);
+      let detail = raw;
+      try {
+        const parsed = JSON.parse(raw) as { error?: string };
+        if (parsed?.error) detail = parsed.error;
+      } catch {
+        // Keep raw error string
+      }
+      if (/maximum size|exceeds|too large|payload/i.test(detail)) {
+        showFormError('Your photos are too large combined. Please remove one photo and try submitting again.');
+      } else if (/quota|resource[-_ ]exhausted|429/i.test(detail)) {
+        showFormError('Daily database quota reached. Please try again tomorrow.');
+      } else if (/permission|insufficient/i.test(detail)) {
+        showFormError('Submission was blocked by permissions. Please refresh the page, confirm you are signed in with Google, and try again.');
+      } else if (/offline|unavailable|network/i.test(detail)) {
+        showFormError('Network connection issue. Please check your internet and try again.');
+      } else {
+        showFormError(`Could not submit product for review: ${detail || 'Please check your details and try again.'}`);
+      }
     } finally {
       setSaving(false);
     }
@@ -905,7 +932,10 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                   </div>
 
                   {errorMsg && (
-                    <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded text-xs font-medium">
+                    <div
+                      ref={errorBannerRef}
+                      className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded text-xs font-medium"
+                    >
                       {errorMsg}
                     </div>
                   )}

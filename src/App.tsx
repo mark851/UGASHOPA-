@@ -1058,55 +1058,51 @@ export default function App() {
         swatch: (v.swatch || '#282828').slice(0, 20),
       }));
 
+    const safeSellerName = payload.sellerName.trim().slice(0, 80);
+    const safeName = payload.name.trim().slice(0, 120);
+    const safeBrand = (payload.brand.trim() || safeSellerName || 'Independent Seller').slice(0, 80);
+    const safeDescription = payload.description.trim().slice(0, 1000);
+    const coverImage = cleanImages[0] || payload.image;
+    const storedImages =
+      coverImage && coverImage.startsWith('data:image/')
+        ? cleanImages.slice(1)
+        : cleanImages;
+    const listingFields = stripUndefined({
+      sellerName: safeSellerName.length >= 2 ? safeSellerName : 'Seller Shop',
+      sellerPhone: (payload.sellerPhone || '').trim().slice(0, 30),
+      name: safeName,
+      brand: safeBrand,
+      category: payload.category.trim().slice(0, 60),
+      audience: payload.audience,
+      price: Math.round(payload.price),
+      image: coverImage,
+      images: storedImages,
+      description: safeDescription,
+      material: (payload.material || '').trim().slice(0, 100),
+      deliveryOption: (payload.deliveryOption || '').trim().slice(0, 80),
+      negotiable: Boolean(payload.negotiable),
+      variants: cleanVariants,
+      stock: Math.max(0, Math.min(10000, Math.round(payload.stock))),
+      condition: payload.condition,
+      city: payload.city.trim().slice(0, 60),
+      status: 'pending' as SellerListingStatus,
+    });
+
     try {
       if (existingId) {
-        await updateDoc(doc(db, 'sellerListings', listingId), stripUndefined({
-          sellerName: payload.sellerName.slice(0, 80),
-          sellerPhone: (payload.sellerPhone || '').slice(0, 30),
-          name: payload.name.slice(0, 120),
-          brand: payload.brand.slice(0, 80),
-          category: payload.category.slice(0, 60),
-          audience: payload.audience,
-          price: payload.price,
-          image: cleanImages[0] || payload.image,
-          images: cleanImages,
-          description: payload.description.slice(0, 1000),
-          material: (payload.material || '').slice(0, 100),
-          deliveryOption: (payload.deliveryOption || '').slice(0, 80),
-          negotiable: Boolean(payload.negotiable),
-          variants: cleanVariants,
-          stock: payload.stock,
-          condition: payload.condition,
-          city: payload.city.slice(0, 60),
-          status: 'pending' as SellerListingStatus,
+        await updateDoc(doc(db, 'sellerListings', listingId), {
+          ...listingFields,
           updatedAt: serverTimestamp(),
-        }));
+        });
         showToast('Listing updated and sent for admin review');
       } else {
-        await setDoc(doc(db, 'sellerListings', listingId), stripUndefined({
+        await setDoc(doc(db, 'sellerListings', listingId), {
           id: listingId,
           sellerId: user.uid,
-          sellerName: payload.sellerName.slice(0, 80),
-          sellerPhone: (payload.sellerPhone || '').slice(0, 30),
-          name: payload.name.slice(0, 120),
-          brand: payload.brand.slice(0, 80),
-          category: payload.category.slice(0, 60),
-          audience: payload.audience,
-          price: payload.price,
-          image: cleanImages[0] || payload.image,
-          images: cleanImages,
-          description: payload.description.slice(0, 1000),
-          material: (payload.material || '').slice(0, 100),
-          deliveryOption: (payload.deliveryOption || '').slice(0, 80),
-          negotiable: Boolean(payload.negotiable),
-          variants: cleanVariants,
-          stock: payload.stock,
-          condition: payload.condition,
-          city: payload.city.slice(0, 60),
-          status: 'pending' as SellerListingStatus,
+          ...listingFields,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        }));
+        });
         showToast('Submitted! Your product is under review until approved by Admin.');
       }
     } catch (err) {
