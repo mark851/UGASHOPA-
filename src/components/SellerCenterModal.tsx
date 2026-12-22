@@ -19,14 +19,13 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
-  Star,
   Store,
   Trash2,
   Upload,
   X,
   XCircle,
 } from 'lucide-react';
-import { CATEGORIES, DEFAULT_MEDIA_LIBRARY, formatUGX, UGANDA_DELIVERY_RATES } from '../lib/catalog';
+import { CATEGORIES, formatUGX, UGANDA_DELIVERY_RATES } from '../lib/catalog';
 import {
   MediaAsset,
   ProductAudience,
@@ -144,17 +143,6 @@ const PHONE_VARIANT_PRESETS: { label: string; items: ProductVariant[] }[] = [
   },
 ];
 
-const PRESET_GALLERY = [
-  { label: 'Ladies Dress', url: '/src/assets/images/product_ladies_dress_fashion_1797286456587.jpg' },
-  { label: 'Mens Shirt', url: '/src/assets/images/product_mens_fashion_shirt_1797286456916.jpg' },
-  { label: 'Watches', url: '/src/assets/images/product_luxury_watches_1797286455518.jpg' },
-  { label: 'Ladies Heels', url: '/src/assets/images/product_ladies_heels_shoes_1797286455866.jpg' },
-  { label: 'Mens Loafers', url: '/src/assets/images/product_mens_leather_shoes_1797286458409.jpg' },
-  { label: 'Earrings & Necklace', url: '/src/assets/images/product_earrings_necklace_set_1797286456539.jpg' },
-  { label: 'Beaded Clutch', url: '/images/beaded-clutch.jpg' },
-  { label: 'Crystal Bag', url: '/images/crystal-bag.jpg' },
-];
-
 async function compressListingImage(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -194,7 +182,6 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
   open,
   user,
   myListings,
-  mediaLibrary = DEFAULT_MEDIA_LIBRARY,
   onClose,
   onSignIn,
   onSaveListing,
@@ -202,7 +189,6 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
   onTogglePause,
   onDeleteListing,
 }) => {
-  const galleryPresets = mediaLibrary;
 
   const [tab, setTab] = useState<'listings' | 'create'>('listings');
   const [statusFilter, setStatusFilter] = useState<'all' | SellerListingStatus>('all');
@@ -221,9 +207,7 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
   const [city, setCity] = useState(UGANDA_DELIVERY_RATES[0].city);
   const [price, setPrice] = useState<number>(0);
   const [stock, setStock] = useState<number>(5);
-  const [images, setImages] = useState<string[]>(() =>
-    galleryPresets[0]?.url ? [galleryPresets[0].url] : [],
-  );
+  const [images, setImages] = useState<string[]>([]);
   const [urlInput, setUrlInput] = useState('');
   const [material, setMaterial] = useState('');
   const [deliveryOption, setDeliveryOption] = useState(DELIVERY_OPTIONS[0]);
@@ -279,7 +263,7 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
     setCity(UGANDA_DELIVERY_RATES[0].city);
     setPrice(0);
     setStock(5);
-    setImages(galleryPresets[0]?.url ? [galleryPresets[0].url] : []);
+    setImages([]);
     setUrlInput('');
     setMaterial('');
     setDeliveryOption(DELIVERY_OPTIONS[0]);
@@ -369,26 +353,6 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
     setErrorMsg('');
   };
 
-  const handleAddPresetPhoto = (url: string) => {
-    if (images.includes(url)) {
-      setImages((prev) => [url, ...prev.filter((u) => u !== url)]);
-      return;
-    }
-    if (images.length >= 5) {
-      setImages((prev) => [url, ...prev.slice(0, 4)]);
-    } else {
-      setImages((prev) => [...prev, url]);
-    }
-  };
-
-  const handleSetCoverPhoto = (idx: number) => {
-    setImages((prev) => {
-      if (idx <= 0 || idx >= prev.length) return prev;
-      const picked = prev[idx];
-      return [picked, ...prev.filter((_, i) => i !== idx)];
-    });
-  };
-
   const handleRemovePhoto = (idx: number) => {
     setImages((prev) => prev.filter((_, i) => i !== idx));
   };
@@ -438,7 +402,7 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
     }
     const cleanGallery = images.map((u) => u.trim()).filter(Boolean).slice(0, 5);
     if (cleanGallery.length === 0) {
-      setErrorMsg('Please upload or pick at least 1 product photo.');
+      setErrorMsg('Please upload or add at least 1 of your own product photos.');
       return;
     }
 
@@ -1262,7 +1226,7 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                     </span>
                   </label>
 
-                  {/* Multi-Photo Upload & Cover Gallery */}
+                  {/* Multi-Photo Upload */}
                   <div className="p-3.5 bg-[#FAFAFA] border border-[#EDEDED] rounded space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
@@ -1270,7 +1234,7 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                           Product Photos ({images.length}/5)
                         </span>
                         <p className="text-[11px] text-[#75757A]">
-                          Upload up to 5 photos. First photo is the main store cover.
+                          Upload up to 5 of your own product photos (at least 1 required).
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
@@ -1294,15 +1258,13 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Selected Photos Strip */}
-                    {images.length > 0 && (
+                    {/* Selected Photos Strip / Empty Upload Prompt */}
+                    {images.length > 0 ? (
                       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                         {images.map((url, idx) => (
                           <div
                             key={`${url.slice(0, 40)}-${idx}`}
-                            className={`relative rounded border bg-white overflow-hidden group ${
-                              idx === 0 ? 'border-[#DC2626] ring-1 ring-[#DC2626]' : 'border-[#EDEDED]'
-                            }`}
+                            className="relative rounded border border-[#EDEDED] bg-white overflow-hidden group"
                           >
                             <img
                               src={url}
@@ -1310,19 +1272,6 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                               referrerPolicy="no-referrer"
                               className="w-full h-24 object-cover"
                             />
-                            {idx === 0 ? (
-                              <span className="absolute top-1 left-1 bg-[#DC2626] text-white text-[9px] font-bold px-1.5 py-0.5 rounded inline-flex items-center gap-0.5">
-                                <Star className="w-2.5 h-2.5 fill-white" /> Cover
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => handleSetCoverPhoto(idx)}
-                                className="absolute top-1 left-1 bg-black/70 text-white text-[9px] font-semibold px-1.5 py-0.5 rounded cursor-pointer hover:bg-black"
-                              >
-                                Make Cover
-                              </button>
-                            )}
                             <button
                               type="button"
                               onClick={() => handleRemovePhoto(idx)}
@@ -1334,6 +1283,20 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                           </div>
                         ))}
                       </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => fileRef.current?.click()}
+                        className="w-full border border-dashed border-[#C7C7CD] hover:border-[#DC2626] bg-white rounded-md py-6 px-4 flex flex-col items-center justify-center gap-1.5 text-center transition-colors cursor-pointer"
+                      >
+                        <ImagePlus className="w-6 h-6 text-[#75757A]" />
+                        <span className="text-xs font-semibold text-[#282828]">
+                          Click to upload your own product photos
+                        </span>
+                        <span className="text-[11px] text-[#75757A]">
+                          Add 1 to 5 clear photos from your phone or computer
+                        </span>
+                      </button>
                     )}
 
                     {/* Add by URL */}
@@ -1342,7 +1305,7 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                         type="text"
                         value={urlInput}
                         onChange={(e) => setUrlInput(e.target.value)}
-                        placeholder="Or paste an image URL and click Add Photo..."
+                        placeholder="Or paste your image URL and click Add Photo..."
                         className="flex-1 h-9 px-3 border border-[#C7C7CD] rounded bg-white text-xs"
                       />
                       <button
@@ -1354,35 +1317,6 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                         Add Photo
                       </button>
                     </div>
-
-                    {/* Preset Gallery */}
-                    {galleryPresets.length > 0 && (
-                      <div>
-                        <p className="text-[11px] text-[#75757A] mb-1.5">Quick Store Samples:</p>
-                        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                          {galleryPresets.map((preset) => (
-                            <button
-                              key={preset.url}
-                              type="button"
-                              onClick={() => handleAddPresetPhoto(preset.url)}
-                              className={`shrink-0 rounded border overflow-hidden cursor-pointer ${
-                                images.includes(preset.url)
-                                  ? 'border-[#DC2626] ring-1 ring-[#DC2626]'
-                                  : 'border-[#EDEDED]'
-                              }`}
-                              title={preset.label}
-                            >
-                              <img
-                                src={preset.url}
-                                alt={preset.label}
-                                referrerPolicy="no-referrer"
-                                className="w-12 h-10 object-cover"
-                              />
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
                   </div>
 
                   {/* Sizes & Color Variants Builder */}
