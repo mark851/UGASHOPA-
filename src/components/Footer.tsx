@@ -1,6 +1,5 @@
 import React from 'react';
-import { Download, MessageCircle, Store } from 'lucide-react';
-import { WHATSAPP_NUMBER } from '../lib/catalog';
+import { Download, Store } from 'lucide-react';
 import { AccountTab } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -48,15 +47,6 @@ export const Footer: React.FC<FooterProps> = ({
               <Store className="w-4 h-4 text-[#DC2626]" />
               <span>Sell Your Products</span>
             </button>
-            <a
-              href={`https://wa.me/${WHATSAPP_NUMBER}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold uppercase tracking-wider px-4 py-2.5 rounded transition-colors"
-            >
-              <MessageCircle className="w-4 h-4" />
-              <span>Order / Wholesale on WhatsApp</span>
-            </a>
           </div>
         </div>
       </div>
