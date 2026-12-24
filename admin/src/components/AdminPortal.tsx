@@ -84,8 +84,8 @@ interface AdminPortalProps {
   onBulkApprovePending: () => Promise<void>;
   onDeleteSellerListing: (listingId: string) => Promise<void>;
   onUpdateSellerListingImage: (listingId: string, image: string) => Promise<void>;
-  onSaveSlides: (next: HeroSlide[]) => Promise<void>;
-  onResetSlides: () => Promise<void>;
+  onSaveSlides: (next: HeroSlide[]) => Promise<void | { ok: boolean; error?: string }>;
+  onResetSlides: () => Promise<void | { ok: boolean; error?: string }>;
   onSaveVouchers: (next: PromoVoucher[]) => Promise<void>;
   onSaveMediaLibrary: (next: MediaAsset[]) => Promise<void>;
   onResetMediaLibrary: () => Promise<void>;
@@ -95,7 +95,7 @@ interface AdminPortalProps {
   onSyncCloudinary: () => Promise<void>;
   cloudinaryConfigured: boolean | null;
   onDeleteReview: (reviewId: string) => Promise<void>;
-  onSaveSettings: (next: StoreSettings) => Promise<void>;
+  onSaveSettings: (next: StoreSettings) => Promise<void | { ok: boolean; error?: string }>;
 }
 
 export const AdminPortal: React.FC<AdminPortalProps> = ({

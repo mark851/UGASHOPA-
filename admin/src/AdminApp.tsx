@@ -695,7 +695,10 @@ export default function AdminApp() {
     await syncProducts(PRODUCTS, 'Default catalog restored');
   };
 
-  const syncBanners = async (next: HeroSlide[], successMsg: string) => {
+  const syncBanners = async (
+    next: HeroSlide[],
+    successMsg: string,
+  ): Promise<{ ok: boolean; error?: string }> => {
     setBannerSlides(next);
     writeStoreConfigCache({ banners: next, bannersCleared: next.length === 0 });
 
@@ -703,21 +706,23 @@ export default function AdminApp() {
     const resolved: HeroSlide[] = [];
     let failedError: string | undefined;
     for (const slide of next) {
+      const safeId = sanitizeFirestoreId(slide.id, 'slide');
       if (!slide.image) {
-        resolved.push({ ...slide, id: sanitizeFirestoreId(slide.id, 'slide'), image: '' });
+        resolved.push({ ...slide, id: safeId, image: '' });
         continue;
       }
       const res = await resolveUploadedImageUrlStrict(slide.image, slide.title, token, 'banners');
       if (res.isDataUrlRemaining) {
-        failedError = failedError || res.error;
-        resolved.push({ ...slide, id: sanitizeFirestoreId(slide.id, 'slide'), image: '' });
+        failedError = failedError || res.error || 'Could not upload banner image.';
+        resolved.push({ ...slide, id: safeId });
       } else {
-        resolved.push({ ...slide, id: sanitizeFirestoreId(slide.id, 'slide'), image: res.url });
+        resolved.push({ ...slide, id: safeId, image: res.url });
       }
     }
     if (failedError) {
-      showToast(`Saved locally only — ${failedError}`, 6000);
-      return;
+      const message = `Saved locally only — ${failedError}`;
+      showToast(message, 6000);
+      return { ok: false, error: message };
     }
 
     const saveResult = await saveServerStoreConfigResult(
@@ -725,27 +730,29 @@ export default function AdminApp() {
       token,
     );
     const saved = saveResult.data;
-    if (saved) {
-      serverHasBannersRef.current = true;
+    if (!saved) {
+      const message = `Saved locally only — ${saveResult.error || 'could not sync to Cloudinary'}`;
+      showToast(message, 6000);
+      return { ok: false, error: message };
     }
-    const finalList = Array.isArray(saved?.banners) ? saved.banners : resolved;
+
+    serverHasBannersRef.current = true;
+    const finalList = Array.isArray(saved.banners) ? saved.banners : resolved;
 
     setBannerSlides(finalList);
     writeStoreConfigCache({ banners: finalList, bannersCleared: finalList.length === 0 });
-    showToast(
-      saved
-        ? successMsg
-        : `Saved locally only — ${saveResult.error || 'could not sync to Cloudinary'}`,
-      saved ? 3000 : 6000,
-    );
+    showToast(successMsg);
+    return { ok: true };
   };
 
-  const handleSaveSlides = async (next: HeroSlide[]) => {
-    await syncBanners(next, 'Hero banners published');
+  const handleSaveSlides = async (
+    next: HeroSlide[],
+  ): Promise<{ ok: boolean; error?: string }> => {
+    return await syncBanners(next, 'Hero banners published');
   };
 
-  const handleResetSlides = async () => {
-    await syncBanners(HERO_SLIDES, 'Default banners restored');
+  const handleResetSlides = async (): Promise<{ ok: boolean; error?: string }> => {
+    return await syncBanners(HERO_SLIDES, 'Default banners restored');
   };
 
   const handleSaveVouchers = async (next: PromoVoucher[]) => {
@@ -950,21 +957,24 @@ export default function AdminApp() {
     );
   };
 
-  const handleSaveSettings = async (next: StoreSettings) => {
+  const handleSaveSettings = async (
+    next: StoreSettings,
+  ): Promise<{ ok: boolean; error?: string }> => {
     setStoreSettings(next);
     writeStoreConfigCache({ settings: next });
     const token = await getAdminIdToken();
     const saveResult = await saveServerStoreConfigResult({ settings: next }, token);
     const saved = saveResult.data;
-    const finalSettings = saved?.settings ? { ...DEFAULT_SETTINGS, ...saved.settings } : next;
+    if (!saved) {
+      const message = `Saved locally only — ${saveResult.error || 'could not sync to Cloudinary'}`;
+      showToast(message, 6000);
+      return { ok: false, error: message };
+    }
+    const finalSettings = saved.settings ? { ...DEFAULT_SETTINGS, ...saved.settings } : next;
     setStoreSettings(finalSettings);
     writeStoreConfigCache({ settings: finalSettings });
-    showToast(
-      saved
-        ? 'Store settings saved'
-        : `Saved locally only — ${saveResult.error || 'could not sync to Cloudinary'}`,
-      saved ? 3000 : 6000,
-    );
+    showToast('Store settings saved');
+    return { ok: true };
   };
 
   // --- Client Seller Listing Moderation (Firestore records, optimistic updates for instant feel!) ---

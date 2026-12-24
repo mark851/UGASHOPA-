@@ -175,7 +175,7 @@ export const AdminReviewsSection: React.FC<AdminReviewsSectionProps> = ({
 
 interface AdminSettingsSectionProps {
   settings: StoreSettings;
-  onSaveSettings: (next: StoreSettings) => Promise<void>;
+  onSaveSettings: (next: StoreSettings) => Promise<void | { ok: boolean; error?: string }>;
 }
 
 export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
@@ -183,13 +183,34 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
   onSaveSettings,
 }) => {
   const [form, setForm] = useState<StoreSettings>(settings);
+  const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
+
+  React.useEffect(() => {
+    if (!dirty) {
+      setForm(settings);
+    }
+  }, [settings, dirty]);
+
+  const updateField = <K extends keyof StoreSettings>(key: K, value: StoreSettings[K]) => {
+    setForm((prev) => ({ ...prev, [key]: value }));
+    setDirty(true);
+    setStatusMsg(null);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
+    setStatusMsg(null);
     try {
-      await onSaveSettings(form);
+      const result = await onSaveSettings(form);
+      if (result && result.ok === false) {
+        setStatusMsg({ type: 'error', text: result.error || 'Could not save settings to server.' });
+      } else {
+        setDirty(false);
+        setStatusMsg({ type: 'ok', text: 'Settings saved and live on the main website.' });
+      }
     } finally {
       setSaving(false);
     }
@@ -211,7 +232,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
             type="text"
             required
             value={form.announcementText}
-            onChange={(e) => setForm({ ...form, announcementText: e.target.value })}
+            onChange={(e) => updateField('announcementText', e.target.value)}
             className="w-full h-9 px-3 border border-slate-200 rounded"
           />
         </div>
@@ -222,7 +243,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
             type="text"
             required
             value={form.whatsappNumber}
-            onChange={(e) => setForm({ ...form, whatsappNumber: e.target.value })}
+            onChange={(e) => updateField('whatsappNumber', e.target.value)}
             className="w-full h-9 px-3 border border-slate-200 rounded tabular-nums"
           />
         </div>
@@ -231,7 +252,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
           <input
             type="checkbox"
             checked={form.storeOpen}
-            onChange={(e) => setForm({ ...form, storeOpen: e.target.checked })}
+            onChange={(e) => updateField('storeOpen', e.target.checked)}
             className="accent-[#DC2626]"
           />
           <span className="font-medium text-slate-800">
@@ -251,11 +272,26 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
           </span>
         </label>
 
-        <div className="pt-2 border-t border-slate-100 flex justify-end">
+        {statusMsg && (
+          <p
+            className={`text-xs font-medium px-3 py-2 rounded border ${
+              statusMsg.type === 'ok'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                : 'bg-rose-50 border-rose-200 text-rose-700'
+            }`}
+          >
+            {statusMsg.text}
+          </p>
+        )}
+
+        <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+          <span className="text-[11px] text-slate-500">
+            {dirty ? 'You have unsaved changes' : 'All changes saved'}
+          </span>
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-[#DC2626] hover:bg-[#B91C1C] text-white font-bold rounded cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white font-bold rounded cursor-pointer"
           >
             <Save className="w-3.5 h-3.5" />
             <span>{saving ? 'Saving...' : 'Save Settings'}</span>

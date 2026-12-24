@@ -12,7 +12,13 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { CATEGORIES, formatUGX } from '../lib/catalog';
+import {
+  CATEGORIES,
+  categoryUsesAudience,
+  formatUGX,
+  getCompaniesForCategory,
+  getCompanyLabelForCategory,
+} from '../lib/catalog';
 import { compressImageFile } from '../lib/imageUtils';
 import { MediaAsset, Product } from '../types';
 
@@ -447,12 +453,28 @@ export const AdminCatalogSection: React.FC<AdminCatalogSectionProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div
+                className={`grid grid-cols-1 gap-3 ${
+                  categoryUsesAudience(editingProduct.category) ||
+                  getCompaniesForCategory(editingProduct.category).length > 0
+                    ? 'sm:grid-cols-3'
+                    : 'sm:grid-cols-2'
+                }`}
+              >
                 <div>
                   <label className="font-semibold text-slate-600 block mb-1">Category</label>
                   <select
                     value={editingProduct.category}
-                    onChange={(e) => setEditingProduct({ ...editingProduct, category: e.target.value })}
+                    onChange={(e) => {
+                      const nextCat = e.target.value;
+                      setEditingProduct({
+                        ...editingProduct,
+                        category: nextCat,
+                        audience: categoryUsesAudience(nextCat)
+                          ? editingProduct.audience || 'Unisex'
+                          : undefined,
+                      });
+                    }}
                     className="w-full h-9 px-3 border border-slate-200 rounded bg-white"
                   >
                     {CATEGORIES.filter((c) => c.id !== 'All').map((c) => (
@@ -462,23 +484,51 @@ export const AdminCatalogSection: React.FC<AdminCatalogSectionProps> = ({
                     ))}
                   </select>
                 </div>
-                <div>
-                  <label className="font-semibold text-slate-600 block mb-1">Audience</label>
-                  <select
-                    value={editingProduct.audience || 'Unisex'}
-                    onChange={(e) =>
-                      setEditingProduct({
-                        ...editingProduct,
-                        audience: e.target.value as 'Ladies' | 'Men' | 'Unisex',
-                      })
-                    }
-                    className="w-full h-9 px-3 border border-slate-200 rounded bg-white"
-                  >
-                    <option value="Unisex">Unisex / All</option>
-                    <option value="Ladies">Ladies</option>
-                    <option value="Men">Men</option>
-                  </select>
-                </div>
+                {categoryUsesAudience(editingProduct.category) ? (
+                  <div>
+                    <label className="font-semibold text-slate-600 block mb-1">Audience</label>
+                    <select
+                      value={editingProduct.audience || 'Unisex'}
+                      onChange={(e) =>
+                        setEditingProduct({
+                          ...editingProduct,
+                          audience: e.target.value as 'Ladies' | 'Men' | 'Unisex',
+                        })
+                      }
+                      className="w-full h-9 px-3 border border-slate-200 rounded bg-white"
+                    >
+                      <option value="Unisex">Unisex / All</option>
+                      <option value="Ladies">Ladies</option>
+                      <option value="Men">Men</option>
+                    </select>
+                  </div>
+                ) : getCompaniesForCategory(editingProduct.category).length > 0 ? (
+                  <div>
+                    <label className="font-semibold text-slate-600 block mb-1">
+                      {getCompanyLabelForCategory(editingProduct.category)}
+                    </label>
+                    <select
+                      value={
+                        getCompaniesForCategory(editingProduct.category).includes(editingProduct.brand)
+                          ? editingProduct.brand
+                          : '__custom__'
+                      }
+                      onChange={(e) => {
+                        if (e.target.value !== '__custom__') {
+                          setEditingProduct({ ...editingProduct, brand: e.target.value });
+                        }
+                      }}
+                      className="w-full h-9 px-3 border border-slate-200 rounded bg-white"
+                    >
+                      {getCompaniesForCategory(editingProduct.category).map((company) => (
+                        <option key={company} value={company}>
+                          {company}
+                        </option>
+                      ))}
+                      <option value="__custom__">Other (type in Brand above)</option>
+                    </select>
+                  </div>
+                ) : null}
                 <div>
                   <label className="font-semibold text-slate-600 block mb-1">Price (UGX)</label>
                   <input

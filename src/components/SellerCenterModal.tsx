@@ -2,6 +2,8 @@ import React, { useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   AlertCircle,
+  Building2,
+  Car,
   CheckCircle2,
   Clock,
   Copy,
@@ -25,7 +27,14 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { CATEGORIES, formatUGX, UGANDA_DELIVERY_RATES } from '../lib/catalog';
+import {
+  CATEGORIES,
+  categoryUsesAudience,
+  formatUGX,
+  getCompaniesForCategory,
+  getCompanyLabelForCategory,
+  UGANDA_DELIVERY_RATES,
+} from '../lib/catalog';
 import {
   MediaAsset,
   ProductAudience,
@@ -139,6 +148,160 @@ const PHONE_VARIANT_PRESETS: { label: string; items: ProductVariant[] }[] = [
       { id: 'sim-dual', label: 'Dual Physical SIM', swatch: '#047857' },
       { id: 'sim-esim', label: 'Physical + eSIM', swatch: '#1D4ED8' },
       { id: 'sim-single', label: 'Single SIM', swatch: '#4B5563' },
+    ],
+  },
+];
+
+const CAR_TYPES = [
+  'Sedan / Saloon',
+  'SUV / 4x4',
+  'Hatchback',
+  'Pickup / Double Cabin',
+  'Van / Minibus / Hiace',
+  'Truck / Lorry',
+  'Crossover',
+  'Station Wagon',
+  'Coupe / Sports Car',
+  'Hybrid / Electric Car',
+  'Luxury / Executive Car',
+  'Convertible',
+  'Bus / Taxi / Commercial',
+  'Classic / Vintage Car',
+];
+
+const CAR_BRANDS = [
+  'Toyota',
+  'Mercedes-Benz',
+  'Subaru',
+  'Nissan',
+  'Honda',
+  'Volkswagen',
+  'BMW',
+  'Land Rover',
+  'Ford',
+  'Isuzu',
+  'Mitsubishi',
+  'Mazda',
+  'Audi',
+  'Suzuki',
+  'Hyundai',
+  'Kia',
+  'Lexus',
+  'Jeep',
+  'Volvo',
+  'Peugeot',
+];
+
+const CAR_VARIANT_PRESETS: { label: string; items: ProductVariant[] }[] = [
+  {
+    label: 'Transmission',
+    items: [
+      { id: 'tr-auto', label: 'Automatic', swatch: '#1F2937' },
+      { id: 'tr-manual', label: 'Manual', swatch: '#4B5563' },
+      { id: 'tr-cvt', label: 'CVT Automatic', swatch: '#374151' },
+    ],
+  },
+  {
+    label: 'Fuel Type',
+    items: [
+      { id: 'fuel-petrol', label: 'Petrol', swatch: '#DC2626' },
+      { id: 'fuel-diesel', label: 'Diesel', swatch: '#111827' },
+      { id: 'fuel-hybrid', label: 'Hybrid', swatch: '#047857' },
+      { id: 'fuel-electric', label: 'Electric (EV)', swatch: '#1D4ED8' },
+    ],
+  },
+  {
+    label: 'Car Colors',
+    items: [
+      { id: 'car-black', label: 'Black', swatch: '#111827' },
+      { id: 'car-white', label: 'White', swatch: '#F9FAFB' },
+      { id: 'car-silver', label: 'Silver', swatch: '#D1D5DB' },
+      { id: 'car-grey', label: 'Grey', swatch: '#6B7280' },
+      { id: 'car-blue', label: 'Blue', swatch: '#1D4ED8' },
+      { id: 'car-red', label: 'Red', swatch: '#DC2626' },
+    ],
+  },
+];
+
+const PROPERTY_CATEGORY_IDS = ['Houses', 'Rentals', 'Plots', 'Motels', 'Hotels'] as const;
+
+const PROPERTY_TYPES_BY_CATEGORY: Record<string, string[]> = {
+  Houses: [
+    'Bungalow',
+    'Storeyed / Maisonette',
+    'Apartment / Flat',
+    'Townhouse',
+    'Villa / Mansion',
+    'Commercial Building',
+    'Duplex / Multi-Unit',
+  ],
+  Rentals: [
+    'Single Room',
+    'Double Room',
+    'Self-Contained',
+    '1 Bedroom Apartment',
+    '2 Bedroom House',
+    '3+ Bedroom House',
+    'Furnished Apartment',
+    'Shop / Office Space',
+  ],
+  Plots: [
+    '50 x 100 ft Plot',
+    '100 x 100 ft Plot',
+    'Quarter Acre',
+    'Half Acre',
+    '1 Acre+',
+    'Mailo Land (Titled)',
+    'Freehold Land',
+    'Commercial Plot',
+    'Agricultural Land',
+  ],
+  Motels: [
+    'Standard Room',
+    'Double / Couple Room',
+    'Self-Contained Cottage',
+    'Day-Use / Short Stay',
+    'Executive Lodge Room',
+    'Roadside Motel Room',
+    'Family Suite',
+  ],
+  Hotels: [
+    'Standard Room',
+    'Deluxe Room',
+    'Twin Room',
+    'Executive Suite',
+    'Family Suite',
+    'Bed & Breakfast',
+    'Full Board Stay',
+    'Conference Package',
+  ],
+};
+
+const PROPERTY_VARIANT_PRESETS: { label: string; items: ProductVariant[] }[] = [
+  {
+    label: 'Bedrooms / Size',
+    items: [
+      { id: 'br-1', label: '1 Bedroom', swatch: '#374151' },
+      { id: 'br-2', label: '2 Bedrooms', swatch: '#1F2937' },
+      { id: 'br-3', label: '3 Bedrooms', swatch: '#111827' },
+      { id: 'br-4', label: '4+ Bedrooms', swatch: '#030712' },
+    ],
+  },
+  {
+    label: 'Room / Stay Types',
+    items: [
+      { id: 'rm-std', label: 'Standard', swatch: '#4B5563' },
+      { id: 'rm-dlx', label: 'Deluxe', swatch: '#1D4ED8' },
+      { id: 'rm-suite', label: 'Suite', swatch: '#991B1B' },
+    ],
+  },
+  {
+    label: 'Amenities',
+    items: [
+      { id: 'am-wifi', label: 'Free Wi-Fi', swatch: '#047857' },
+      { id: 'am-park', label: 'Parking', swatch: '#1F2937' },
+      { id: 'am-sec', label: '24/7 Security', swatch: '#DC2626' },
+      { id: 'am-ac', label: 'Air Conditioning', swatch: '#1D4ED8' },
     ],
   },
 ];
@@ -421,7 +584,7 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
           name: name.trim().slice(0, 120),
           brand: (brand.trim() || sellerName.trim() || 'Independent Seller').slice(0, 80),
           category: category.slice(0, 60),
-          audience,
+          audience: categoryUsesAudience(category) ? audience : 'Unisex',
           price: Math.round(price),
           image: cleanGallery[0],
           images: cleanGallery,
@@ -484,7 +647,7 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                 Sell on UGASHOPA
               </h2>
               <p className="text-[11px] text-white/75 truncate">
-                List fashion, all types of phones, watches, shoes &amp; accessories — verified in Admin Panel before going live
+                List fashion, phones, cars, houses, rentals, plots, motels, hotels &amp; more — verified in Admin Panel before going live
               </p>
             </div>
           </div>
@@ -731,7 +894,10 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                                         </span>
                                       )}
                                       <span className="text-[#75757A]">
-                                        · {item.category} · {item.audience}
+                                        · {item.category} ·{' '}
+                                        {categoryUsesAudience(item.category)
+                                          ? item.audience
+                                          : item.brand}
                                       </span>
                                     </div>
 
@@ -953,8 +1119,20 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         placeholder={
-                          category === 'Phones'
-                            ? 'e.g. iPhone 14 Pro Max 256GB / Samsung Galaxy A55 / Nokia 105'
+                          category === 'Houses'
+                            ? 'e.g. 4-Bedroom Bungalow for Sale in Kira / Wakiso'
+                            : category === 'Rentals'
+                              ? 'e.g. 2-Bedroom Self-Contained Apartment in Ntinda'
+                              : category === 'Plots'
+                                ? 'e.g. 50x100 ft Titled Plot in Gayaza / Entebbe'
+                                : category === 'Motels'
+                                  ? 'e.g. Cozy Self-Contained Lodge Room — Jinja Road'
+                                  : category === 'Hotels'
+                                    ? 'e.g. Deluxe Hotel Suite with Breakfast — Kololo'
+                                    : category === 'Cars'
+                                      ? 'e.g. Toyota Prado TX 2019 / Subaru Forester XT / Mercedes C200'
+                                      : category === 'Phones'
+                                        ? 'e.g. iPhone 14 Pro Max 256GB / Samsung Galaxy A55 / Nokia 105'
                             : category === 'Wigs & Hair'
                               ? 'e.g. 24-inch Peruvian Bone Straight Human Hair Wig'
                               : category === 'Beauty & Perfumes' || category === 'Skincare & Body Care'
@@ -979,7 +1157,14 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                   </div>
 
                   {/* Classification */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div
+                    className={`grid grid-cols-2 gap-3 ${
+                      categoryUsesAudience(category) ||
+                      getCompaniesForCategory(category).length > 0
+                        ? 'sm:grid-cols-4'
+                        : 'sm:grid-cols-3'
+                    }`}
+                  >
                     <div>
                       <label className="font-semibold text-[#282828] block mb-1">Category</label>
                       <select
@@ -987,26 +1172,7 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                         onChange={(e) => {
                           const nextCat = e.target.value;
                           setCategory(nextCat);
-                          if (
-                            [
-                              'Phones',
-                              'Electronics & Gadgets',
-                              'Home & Living',
-                              'Kitchen & Dining',
-                              'Grocery & Snacks',
-                              'Health & Wellness',
-                              'Books & Stationery',
-                              'Toys & Games',
-                              'Car & Bike Accessories',
-                              'Tools & Hardware',
-                              'Musical Instruments',
-                              'Pet Supplies',
-                              'Gifts & Hampers',
-                              'Wholesale & Bulk Packs',
-                              'Kids & Baby',
-                              'Sports & Fitness',
-                            ].includes(nextCat)
-                          ) {
+                          if (!categoryUsesAudience(nextCat)) {
                             setAudience('Unisex');
                           }
                         }}
@@ -1019,18 +1185,44 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                         ))}
                       </select>
                     </div>
-                    <div>
-                      <label className="font-semibold text-[#282828] block mb-1">For</label>
-                      <select
-                        value={audience}
-                        onChange={(e) => setAudience(e.target.value as ProductAudience)}
-                        className="w-full h-9 px-2.5 border border-[#C7C7CD] rounded bg-white"
-                      >
-                        <option value="Ladies">Ladies</option>
-                        <option value="Men">Men</option>
-                        <option value="Unisex">Unisex</option>
-                      </select>
-                    </div>
+                    {categoryUsesAudience(category) ? (
+                      <div>
+                        <label className="font-semibold text-[#282828] block mb-1">For</label>
+                        <select
+                          value={audience}
+                          onChange={(e) => setAudience(e.target.value as ProductAudience)}
+                          className="w-full h-9 px-2.5 border border-[#C7C7CD] rounded bg-white"
+                        >
+                          <option value="Ladies">Ladies</option>
+                          <option value="Men">Men</option>
+                          <option value="Unisex">Unisex</option>
+                        </select>
+                      </div>
+                    ) : getCompaniesForCategory(category).length > 0 ? (
+                      <div>
+                        <label className="font-semibold text-[#282828] block mb-1">
+                          {getCompanyLabelForCategory(category)}
+                        </label>
+                        <select
+                          value={
+                            getCompaniesForCategory(category).includes(brand)
+                              ? brand
+                              : ''
+                          }
+                          onChange={(e) => {
+                            if (e.target.value) setBrand(e.target.value);
+                          }}
+                          className="w-full h-9 px-2.5 border border-[#C7C7CD] rounded bg-white"
+                        >
+                          <option value="">Select company...</option>
+                          {getCompaniesForCategory(category).map((company) => (
+                            <option key={company} value={company}>
+                              {company}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ) : null}
                     <div>
                       <label className="font-semibold text-[#282828] block mb-1">Condition</label>
                       <select
@@ -1123,11 +1315,124 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                     </div>
                   )}
 
+                  {/* All Types of Cars Helper */}
+                  {category === 'Cars' && (
+                    <div className="p-3.5 bg-[#F8FAFC] border border-[#CBD5E1] rounded space-y-3">
+                      <div className="flex items-center gap-2">
+                        <Car className="w-4 h-4 text-[#DC2626]" />
+                        <span className="font-bold text-[#282828]">
+                          All Types of Cars Supported — Pick Body Type &amp; Brand
+                        </span>
+                      </div>
+
+                      <div>
+                        <p className="text-[11px] font-semibold text-[#52525B] mb-1.5">
+                          Car Type (click to add to specs):
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {CAR_TYPES.map((typeLabel) => (
+                            <button
+                              key={typeLabel}
+                              type="button"
+                              onClick={() =>
+                                setMaterial((prev) => {
+                                  if (!prev.trim()) return typeLabel;
+                                  if (prev.toLowerCase().includes(typeLabel.toLowerCase())) return prev;
+                                  return `${typeLabel} · ${prev}`.slice(0, 100);
+                                })
+                              }
+                              className={`px-2.5 py-1 rounded border text-[11px] font-medium cursor-pointer ${
+                                material.includes(typeLabel)
+                                  ? 'bg-[#DC2626] text-white border-[#DC2626]'
+                                  : 'bg-white text-[#282828] border-[#E4E4E7] hover:border-[#DC2626]'
+                              }`}
+                            >
+                              {typeLabel}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <p className="text-[11px] font-semibold text-[#52525B] mb-1.5">
+                          Car Make / Brand (or type any brand below):
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {CAR_BRANDS.map((b) => (
+                            <button
+                              key={b}
+                              type="button"
+                              onClick={() => setBrand(b)}
+                              className={`px-2.5 py-1 rounded border text-[11px] font-medium cursor-pointer ${
+                                brand === b
+                                  ? 'bg-[#282828] text-white border-[#282828]'
+                                  : 'bg-white text-[#282828] border-[#E4E4E7] hover:border-[#282828]'
+                              }`}
+                            >
+                              {b}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Houses / Rentals / Plots / Motels / Hotels Helper */}
+                  {PROPERTY_CATEGORY_IDS.includes(category as (typeof PROPERTY_CATEGORY_IDS)[number]) && (
+                    <div className="p-3.5 bg-[#F8FAFC] border border-[#CBD5E1] rounded space-y-2.5">
+                      <div className="flex items-center gap-2">
+                        <Building2 className="w-4 h-4 text-[#DC2626]" />
+                        <span className="font-bold text-[#282828]">
+                          {category === 'Houses'
+                            ? 'Houses for Sale — Pick House Type'
+                            : category === 'Rentals'
+                              ? 'Rentals — Pick Rental Unit Type'
+                              : category === 'Plots'
+                                ? 'Plots & Land — Pick Plot Size or Land Tenure'
+                                : category === 'Motels'
+                                  ? 'Motels & Lodges — Pick Room Type'
+                                  : 'Hotels — Pick Room or Stay Package'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#52525B]">
+                        Click to add to your property / stay details:
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(PROPERTY_TYPES_BY_CATEGORY[category] || []).map((typeLabel) => (
+                          <button
+                            key={typeLabel}
+                            type="button"
+                            onClick={() =>
+                              setMaterial((prev) => {
+                                if (!prev.trim()) return typeLabel;
+                                if (prev.toLowerCase().includes(typeLabel.toLowerCase())) return prev;
+                                return `${typeLabel} · ${prev}`.slice(0, 100);
+                              })
+                            }
+                            className={`px-2.5 py-1 rounded border text-[11px] font-medium cursor-pointer ${
+                              material.includes(typeLabel)
+                                ? 'bg-[#DC2626] text-white border-[#DC2626]'
+                                : 'bg-white text-[#282828] border-[#E4E4E7] hover:border-[#DC2626]'
+                            }`}
+                          >
+                            {typeLabel}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Pricing & Stock */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="font-semibold text-[#282828] block mb-1">
-                        {category === 'Phones' ? 'Phone Brand' : 'Brand'}
+                        {PROPERTY_CATEGORY_IDS.includes(category as (typeof PROPERTY_CATEGORY_IDS)[number])
+                          ? 'Agency / Property / Hotel Name'
+                          : category === 'Cars'
+                            ? 'Car Make / Brand'
+                            : category === 'Phones'
+                              ? 'Phone Brand'
+                              : 'Brand'}
                       </label>
                       <input
                         type="text"
@@ -1135,9 +1440,13 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                         value={brand}
                         onChange={(e) => setBrand(e.target.value)}
                         placeholder={
-                          category === 'Phones'
-                            ? 'e.g. Samsung, Apple iPhone, Tecno, Itel'
-                            : 'Optional brand'
+                          PROPERTY_CATEGORY_IDS.includes(category as (typeof PROPERTY_CATEGORY_IDS)[number])
+                            ? 'e.g. Owner Direct / Property Agency / Hotel Name'
+                            : category === 'Cars'
+                              ? 'e.g. Toyota, Mercedes-Benz, Subaru, Nissan'
+                              : category === 'Phones'
+                                ? 'e.g. Samsung, Apple iPhone, Tecno, Itel'
+                                : 'Optional brand'
                         }
                         className="w-full h-9 px-3 border border-[#C7C7CD] rounded"
                       />
@@ -1179,9 +1488,13 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="font-semibold text-[#282828] block mb-1">
-                        {category === 'Phones'
-                          ? 'Phone Type & Specs (Storage, RAM, SIM, Battery)'
-                          : 'Material / Fit Details (Optional)'}
+                        {PROPERTY_CATEGORY_IDS.includes(category as (typeof PROPERTY_CATEGORY_IDS)[number])
+                          ? 'Property / Stay Details (Location, Size, Rooms, Amenities)'
+                          : category === 'Cars'
+                            ? 'Car Type & Specs (Year, Engine, Transmission, Mileage, Fuel)'
+                            : category === 'Phones'
+                              ? 'Phone Type & Specs (Storage, RAM, SIM, Battery)'
+                              : 'Material / Fit Details (Optional)'}
                       </label>
                       <input
                         type="text"
@@ -1189,9 +1502,19 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                         value={material}
                         onChange={(e) => setMaterial(e.target.value)}
                         placeholder={
-                          category === 'Phones'
-                            ? 'e.g. Smartphone · 128GB / 8GB RAM · Dual SIM · Battery 94%'
-                            : 'e.g. Genuine leather strap, silk blend, glass beads'
+                          category === 'Plots'
+                            ? 'e.g. 50x100 ft · Mailo Title · Near Tarmac · Ready to Build'
+                            : category === 'Houses'
+                              ? 'e.g. 4 Bed, 3 Bath · 20 Decimals · Compound · Tiled'
+                              : category === 'Rentals'
+                                ? 'e.g. 2 Bed Self-Contained · Monthly Rent · Parking · Water'
+                                : category === 'Motels' || category === 'Hotels'
+                                  ? 'e.g. Per Night · Self-Contained · Wi-Fi · Breakfast · Parking'
+                                  : category === 'Cars'
+                                    ? 'e.g. SUV / 4x4 · 2019 · 2700cc Petrol · Automatic · 65,000 km'
+                                    : category === 'Phones'
+                                      ? 'e.g. Smartphone · 128GB / 8GB RAM · Dual SIM · Battery 94%'
+                                      : 'e.g. Genuine leather strap, silk blend, glass beads'
                         }
                         className="w-full h-9 px-3 border border-[#C7C7CD] rounded"
                       />
@@ -1325,18 +1648,33 @@ export const SellerCenterModal: React.FC<SellerCenterModalProps> = ({
                       <div>
                         <span className="font-semibold text-[#282828] inline-flex items-center gap-1">
                           <Sparkles className="w-3.5 h-3.5 text-[#DC2626]" />
-                          {category === 'Phones'
-                            ? 'Storage / Color / SIM Options (Optional)'
-                            : 'Sizes / Color Options (Optional)'}
+                          {PROPERTY_CATEGORY_IDS.includes(category as (typeof PROPERTY_CATEGORY_IDS)[number])
+                            ? 'Bedrooms / Room Type / Amenities (Optional)'
+                            : category === 'Cars'
+                              ? 'Transmission / Fuel / Color Options (Optional)'
+                              : category === 'Phones'
+                                ? 'Storage / Color / SIM Options (Optional)'
+                                : 'Sizes / Color Options (Optional)'}
                         </span>
                         <p className="text-[11px] text-[#75757A]">
-                          {category === 'Phones'
-                            ? 'Let buyers choose phone storage, color, or SIM option.'
-                            : 'Let buyers choose sizes or colors on your product page.'}
+                          {PROPERTY_CATEGORY_IDS.includes(category as (typeof PROPERTY_CATEGORY_IDS)[number])
+                            ? 'Highlight bedroom count, room types, or included amenities.'
+                            : category === 'Cars'
+                              ? 'Let buyers see transmission, fuel type, or available car colors.'
+                              : category === 'Phones'
+                                ? 'Let buyers choose phone storage, color, or SIM option.'
+                                : 'Let buyers choose sizes or colors on your product page.'}
                         </p>
                       </div>
                       <div className="flex flex-wrap gap-1">
-                        {(category === 'Phones' ? PHONE_VARIANT_PRESETS : VARIANT_PRESETS).map((preset) => (
+                        {(PROPERTY_CATEGORY_IDS.includes(category as (typeof PROPERTY_CATEGORY_IDS)[number])
+                          ? PROPERTY_VARIANT_PRESETS
+                          : category === 'Cars'
+                            ? CAR_VARIANT_PRESETS
+                            : category === 'Phones'
+                              ? PHONE_VARIANT_PRESETS
+                              : VARIANT_PRESETS
+                        ).map((preset) => (
                           <button
                             key={preset.label}
                             type="button"

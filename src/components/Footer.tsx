@@ -118,6 +118,36 @@ export const Footer: React.FC<FooterProps> = ({
               </button>
             </li>
             <li>
+              <button type="button" onClick={() => onSelectCategory('Cars')} className="hover:text-[#DC2626] cursor-pointer text-left">
+                Cars &amp; Vehicles
+              </button>
+            </li>
+            <li>
+              <button type="button" onClick={() => onSelectCategory('Houses')} className="hover:text-[#DC2626] cursor-pointer text-left">
+                Houses
+              </button>
+            </li>
+            <li>
+              <button type="button" onClick={() => onSelectCategory('Rentals')} className="hover:text-[#DC2626] cursor-pointer text-left">
+                Rentals
+              </button>
+            </li>
+            <li>
+              <button type="button" onClick={() => onSelectCategory('Plots')} className="hover:text-[#DC2626] cursor-pointer text-left">
+                Plots &amp; Land
+              </button>
+            </li>
+            <li>
+              <button type="button" onClick={() => onSelectCategory('Motels')} className="hover:text-[#DC2626] cursor-pointer text-left">
+                Motels &amp; Lodges
+              </button>
+            </li>
+            <li>
+              <button type="button" onClick={() => onSelectCategory('Hotels')} className="hover:text-[#DC2626] cursor-pointer text-left">
+                Hotels
+              </button>
+            </li>
+            <li>
               <button type="button" onClick={() => onSelectCategory('Electronics & Gadgets')} className="hover:text-[#DC2626] cursor-pointer text-left">
                 Electronics
               </button>

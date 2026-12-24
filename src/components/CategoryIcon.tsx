@@ -2,8 +2,10 @@ import React from 'react';
 import {
   Award,
   Baby,
+  BedDouble,
   BookOpen,
   Briefcase,
+  Building2,
   Car,
   CircleDot,
   Crown,
@@ -18,10 +20,12 @@ import {
   Heart,
   HeartPulse,
   Home,
+  KeyRound,
   Laptop,
   Layers,
   LayoutGrid,
   Link as LinkIcon,
+  MapPin,
   Music,
   Package,
   PawPrint,
@@ -79,6 +83,14 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({ name, className = 'w
       return <Laptop className={className} />;
     case 'Home':
       return <Home className={className} />;
+    case 'KeyRound':
+      return <KeyRound className={className} />;
+    case 'MapPin':
+      return <MapPin className={className} />;
+    case 'BedDouble':
+      return <BedDouble className={className} />;
+    case 'Building2':
+      return <Building2 className={className} />;
     case 'Utensils':
       return <Utensils className={className} />;
     case 'ShoppingBasket':

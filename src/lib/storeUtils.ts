@@ -1,5 +1,10 @@
 import { Timestamp } from 'firebase/firestore';
-import { HeroSlide, WHATSAPP_NUMBER } from './catalog';
+import {
+  categoryUsesAudience,
+  getCompanyLabelForCategory,
+  HeroSlide,
+  WHATSAPP_NUMBER,
+} from './catalog';
 import { broadcastStoreConfigUpdate, saveLocalStoreConfig } from './localStoreDb';
 import {
   MediaAsset,
@@ -202,13 +207,29 @@ export function sellerListingToProduct(listing: SellerListing): Product {
     new Set([listing.image, ...(listing.images || [])].map((u) => u.trim()).filter(Boolean)),
   );
 
+  const isFashion = categoryUsesAudience(listing.category);
   const specs = [
     { label: 'Seller Shop', value: listing.sellerName },
     { label: 'Condition', value: listing.condition },
     { label: 'Ships From', value: listing.city },
-    { label: 'Audience', value: listing.audience },
+    ...(isFashion
+      ? [{ label: 'Audience', value: listing.audience }]
+      : listing.brand
+        ? [{ label: getCompanyLabelForCategory(listing.category), value: listing.brand }]
+        : []),
     ...(listing.material
-      ? [{ label: listing.category === 'Phones' ? 'Phone Type & Specs' : 'Material / Fit', value: listing.material }]
+      ? [
+          {
+            label: ['Houses', 'Rentals', 'Plots', 'Motels', 'Hotels'].includes(listing.category)
+              ? 'Property / Stay Details'
+              : listing.category === 'Cars'
+                ? 'Car Type & Specs'
+                : listing.category === 'Phones'
+                  ? 'Phone Type & Specs'
+                  : 'Material / Fit',
+            value: listing.material,
+          },
+        ]
       : []),
     ...(listing.deliveryOption ? [{ label: 'Delivery', value: listing.deliveryOption }] : []),
     ...(listing.negotiable ? [{ label: 'Pricing', value: 'Open to offers / Negotiable' }] : []),
@@ -219,7 +240,7 @@ export function sellerListingToProduct(listing: SellerListing): Product {
     name: listing.name,
     brand: listing.brand,
     category: listing.category,
-    audience: listing.audience,
+    ...(isFashion ? { audience: listing.audience } : {}),
     price: listing.price,
     image: gallery[0] || '',
     images: gallery.length > 0 ? gallery : undefined,

@@ -27,27 +27,149 @@ export function formatUGX(amount: number): string {
 
 export const CATEGORIES: StoreCategory[] = [
   { id: 'All', name: 'All Categories', shortLabel: 'All', iconName: 'LayoutGrid' },
-  { id: 'Handmade Bags', name: 'Handmade Bags', shortLabel: 'Bags', iconName: 'ShoppingBag' },
-  { id: 'Bag Beads', name: 'Bag Beads', shortLabel: 'Bag Beads', iconName: 'Gem' },
-  { id: 'Pearl Beads', name: 'Pearl Beads', shortLabel: 'Pearls', iconName: 'CircleDot' },
   { id: 'Acrylic Beads', name: 'Acrylic Beads', shortLabel: 'Acrylic', iconName: 'Layers' },
+  { id: 'Auto & Tools', name: 'Auto & Tools', shortLabel: 'Tools', iconName: 'Wrench' },
+  { id: 'Bag Beads', name: 'Bag Beads', shortLabel: 'Bag Beads', iconName: 'Gem' },
+  { id: 'Bags & Backpacks', name: 'Bags & Backpacks', shortLabel: 'Backpacks', iconName: 'Briefcase' },
+  { id: 'Cars', name: 'Cars & Vehicles', shortLabel: 'Cars', iconName: 'Car' },
+  { id: 'Clothes', name: 'Clothes', shortLabel: 'Clothes', iconName: 'Shirt' },
   { id: 'Crystal Beads', name: 'Crystal Beads', shortLabel: 'Crystal', iconName: 'Sparkles' },
   { id: 'Custom Orders', name: 'Custom Orders', shortLabel: 'Custom', iconName: 'Wand2' },
-  { id: 'Clothes', name: 'Clothes', shortLabel: 'Clothes', iconName: 'Shirt' },
-  { id: 'Traditional & Bridal', name: 'Traditional & Bridal', shortLabel: 'Bridal', iconName: 'Crown' },
-  { id: 'Shoes', name: 'Shoes', shortLabel: 'Shoes', iconName: 'Footprints' },
-  { id: 'Bags & Backpacks', name: 'Bags & Backpacks', shortLabel: 'Backpacks', iconName: 'Briefcase' },
-  { id: 'Watches', name: 'Watches', shortLabel: 'Watches', iconName: 'Watch' },
   { id: 'Earrings & Necklaces', name: 'Earrings & Necklaces', shortLabel: 'Jewelry', iconName: 'Sparkles' },
-  { id: 'Wigs & Beauty', name: 'Wigs & Beauty', shortLabel: 'Beauty', iconName: 'Droplets' },
+  { id: 'Electronics', name: 'Electronics', shortLabel: 'Tech', iconName: 'Laptop' },
+  { id: 'Gifts & Stationery', name: 'Gifts & Stationery', shortLabel: 'Gifts', iconName: 'Gift' },
+  { id: 'Groceries & Health', name: 'Groceries & Health', shortLabel: 'Groceries', iconName: 'ShoppingBasket' },
+  { id: 'Handmade Bags', name: 'Handmade Bags', shortLabel: 'Bags', iconName: 'ShoppingBag' },
+  { id: 'Hotels', name: 'Hotels', shortLabel: 'Hotels', iconName: 'Building2' },
+  { id: 'Houses', name: 'Houses for Sale', shortLabel: 'Houses', iconName: 'Home' },
   { id: 'Kids & Home', name: 'Kids & Home', shortLabel: 'Home', iconName: 'Home' },
   { id: 'Kitchen & Dining', name: 'Kitchen & Dining', shortLabel: 'Kitchen', iconName: 'Utensils' },
-  { id: 'Groceries & Health', name: 'Groceries & Health', shortLabel: 'Groceries', iconName: 'ShoppingBasket' },
+  { id: 'Motels', name: 'Motels & Lodges', shortLabel: 'Motels', iconName: 'BedDouble' },
+  { id: 'Pearl Beads', name: 'Pearl Beads', shortLabel: 'Pearls', iconName: 'CircleDot' },
   { id: 'Phones', name: 'Phones', shortLabel: 'Phones', iconName: 'Smartphone' },
-  { id: 'Electronics', name: 'Electronics', shortLabel: 'Tech', iconName: 'Laptop' },
-  { id: 'Auto & Tools', name: 'Auto & Tools', shortLabel: 'Tools', iconName: 'Wrench' },
-  { id: 'Gifts & Stationery', name: 'Gifts & Stationery', shortLabel: 'Gifts', iconName: 'Gift' },
+  { id: 'Plots', name: 'Plots & Land', shortLabel: 'Plots', iconName: 'MapPin' },
+  { id: 'Rentals', name: 'Rentals', shortLabel: 'Rentals', iconName: 'KeyRound' },
+  { id: 'Shoes', name: 'Shoes', shortLabel: 'Shoes', iconName: 'Footprints' },
+  { id: 'Traditional & Bridal', name: 'Traditional & Bridal', shortLabel: 'Bridal', iconName: 'Crown' },
+  { id: 'Watches', name: 'Watches', shortLabel: 'Watches', iconName: 'Watch' },
+  { id: 'Wigs & Beauty', name: 'Wigs & Beauty', shortLabel: 'Beauty', iconName: 'Droplets' },
 ];
+
+/**
+ * Categories where Ladies / Men / Unisex applies (clothes, shoes, fashion accessories, wearables).
+ * Categories NOT in this list (Cars, Phones, Electronics, Houses, Rentals, Plots, Motels, Hotels, etc.)
+ * hide Ladies / Men / Unisex and show company/brand pickers instead.
+ */
+export const AUDIENCE_CATEGORIES: string[] = [
+  'Handmade Bags',
+  'Custom Orders',
+  'Clothes',
+  'Traditional & Bridal',
+  'Shoes',
+  'Bags & Backpacks',
+  'Watches',
+  'Earrings & Necklaces',
+  'Wigs & Beauty',
+];
+
+export function categoryUsesAudience(category?: string): boolean {
+  if (!category) return false;
+  return AUDIENCE_CATEGORIES.includes(category);
+}
+
+export const CATEGORY_COMPANIES: Record<string, string[]> = {
+  Cars: [
+    'Toyota',
+    'Mercedes-Benz',
+    'Subaru',
+    'Nissan',
+    'Honda',
+    'Volkswagen',
+    'BMW',
+    'Land Rover',
+    'Ford',
+    'Isuzu',
+    'Mitsubishi',
+    'Mazda',
+    'Audi',
+    'Suzuki',
+    'Hyundai',
+    'Kia',
+    'Lexus',
+    'Jeep',
+    'Volvo',
+    'Peugeot',
+  ],
+  Phones: [
+    'Apple iPhone',
+    'Samsung',
+    'Tecno',
+    'Infinix',
+    'Itel',
+    'Xiaomi / Redmi',
+    'Google Pixel',
+    'Nokia',
+    'OnePlus',
+    'Huawei',
+    'Oppo',
+    'Vivo',
+  ],
+  Electronics: [
+    'Samsung',
+    'Apple',
+    'LG',
+    'Sony',
+    'Hisense',
+    'HP',
+    'Dell',
+    'Lenovo',
+    'JBL',
+    'TCL',
+    'Philips',
+    'Bosch',
+  ],
+  'Auto & Tools': [
+    'Toyota',
+    'Bosch',
+    'Makita',
+    'DeWalt',
+    'Michelin',
+    'Shell',
+    'Castrol',
+    'TotalEnergies',
+    'Subaru',
+    'Nissan',
+    'Honda',
+    'Isuzu',
+  ],
+};
+
+export function getCompaniesForCategory(category?: string): string[] {
+  if (!category) return [];
+  return CATEGORY_COMPANIES[category] || [];
+}
+
+export function getCompanyLabelForCategory(category?: string): string {
+  switch (category) {
+    case 'Cars':
+      return 'Car Make / Company';
+    case 'Phones':
+      return 'Phone Company / Brand';
+    case 'Electronics':
+      return 'Company / Brand';
+    case 'Auto & Tools':
+      return 'Brand / Company';
+    case 'Houses':
+    case 'Rentals':
+    case 'Plots':
+      return 'Agency / Developer';
+    case 'Motels':
+    case 'Hotels':
+      return 'Hotel / Lodge Group';
+    default:
+      return 'Company / Brand';
+  }
+}
 
 export const UGANDA_DELIVERY_RATES: CityDeliveryRate[] = [
   { city: 'Kampala', bodaFee: 5000, taxiFee: 3000, eta: 'Same Day (2–5 hrs)' },

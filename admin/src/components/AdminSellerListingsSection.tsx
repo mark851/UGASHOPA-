@@ -15,7 +15,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { formatUGX } from '../lib/catalog';
+import { categoryUsesAudience, formatUGX } from '../lib/catalog';
 import { compressImageFile } from '../lib/imageUtils';
 import { SellerListing, SellerListingStatus } from '../types';
 
@@ -290,7 +290,8 @@ export const AdminSellerListingsSection: React.FC<AdminSellerListingsSectionProp
                       )}
                       <span className="text-slate-400">·</span>
                       <span className="text-slate-500">
-                        {item.category} ({item.audience})
+                        {item.category} (
+                        {categoryUsesAudience(item.category) ? item.audience : item.brand})
                       </span>
                     </div>
 
@@ -484,9 +485,15 @@ export const AdminSellerListingsSection: React.FC<AdminSellerListingsSectionProp
 
                   <div className="grid grid-cols-2 gap-2 p-3 bg-slate-50 border border-slate-200 rounded">
                     <div>
-                      <span className="text-slate-400 block">Category / Audience</span>
+                      <span className="text-slate-400 block">
+                        Category / {categoryUsesAudience(inspectItem.category) ? 'Audience' : 'Company'}
+                      </span>
                       <strong className="text-slate-800">
-                        {inspectItem.category} ({inspectItem.audience})
+                        {inspectItem.category} (
+                        {categoryUsesAudience(inspectItem.category)
+                          ? inspectItem.audience
+                          : inspectItem.brand}
+                        )
                       </strong>
                     </div>
                     <div>

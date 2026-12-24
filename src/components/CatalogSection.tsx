@@ -1,6 +1,12 @@
 import React from 'react';
 import { Filter, RotateCcw, ShoppingBag, SlidersHorizontal, Star, Store, Truck, ShieldCheck, Zap } from 'lucide-react';
-import { CATEGORIES, formatUGX } from '../lib/catalog';
+import {
+  CATEGORIES,
+  categoryUsesAudience,
+  formatUGX,
+  getCompaniesForCategory,
+  getCompanyLabelForCategory,
+} from '../lib/catalog';
 import { CartItem, Product } from '../types';
 import { ProductCard } from './ProductCard';
 
@@ -16,6 +22,8 @@ interface CatalogSectionProps {
   onSelectCategory: (category: string) => void;
   audienceFilter: AudienceFilter;
   onAudienceChange: (audience: AudienceFilter) => void;
+  companyFilter: string;
+  onCompanyChange: (company: string) => void;
   priceRange: PriceRangeFilter;
   onPriceRangeChange: (range: PriceRangeFilter) => void;
   onlyExpress: boolean;
@@ -49,6 +57,8 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({
   onSelectCategory,
   audienceFilter,
   onAudienceChange,
+  companyFilter,
+  onCompanyChange,
   priceRange,
   onPriceRangeChange,
   onlyExpress,
@@ -73,9 +83,24 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({
   onUpdateCartQty,
   onToggleWishlist,
 }) => {
+  const showAudienceFilter =
+    activeCategory === 'All' || categoryUsesAudience(activeCategory);
+
+  const availableCompanies = (() => {
+    if (activeCategory === 'All' || showAudienceFilter) return [];
+    const preset = getCompaniesForCategory(activeCategory);
+    const dynamic = allProducts
+      .filter((p) => p.category === activeCategory && p.brand && p.brand.trim())
+      .map((p) => p.brand.trim());
+    return Array.from(new Set([...preset, ...dynamic]));
+  })();
+
+  const companyLabel = getCompanyLabelForCategory(activeCategory);
+
   const hasActiveFilters =
     activeCategory !== 'All' ||
     audienceFilter !== 'All' ||
+    companyFilter !== 'All' ||
     priceRange !== 'all' ||
     onlyExpress ||
     onlyOfficial ||
@@ -136,28 +161,63 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({
             </div>
           </div>
 
-          {/* Shop For (Ladies / Men) */}
-          <div className="pt-3 border-t border-[#EDEDED]">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#75757A] mb-2">
-              Shop For
-            </h3>
-            <div className="grid grid-cols-3 gap-1 p-1 bg-[#F1F1F2] rounded">
-              {(['All', 'Ladies', 'Men'] as const).map((aud) => (
+          {/* Shop For (Ladies / Men) for fashion OR Company / Make filter for Cars, Phones, etc. */}
+          {showAudienceFilter ? (
+            <div className="pt-3 border-t border-[#EDEDED]">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#75757A] mb-2">
+                Shop For
+              </h3>
+              <div className="grid grid-cols-3 gap-1 p-1 bg-[#F1F1F2] rounded">
+                {(['All', 'Ladies', 'Men'] as const).map((aud) => (
+                  <button
+                    key={aud}
+                    type="button"
+                    onClick={() => onAudienceChange(aud)}
+                    className={`py-1.5 text-xs font-medium rounded transition-colors cursor-pointer ${
+                      audienceFilter === aud
+                        ? 'bg-white text-[#DC2626] font-semibold shadow-xs'
+                        : 'text-[#282828] hover:text-[#DC2626]'
+                    }`}
+                  >
+                    {aud}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : availableCompanies.length > 0 ? (
+            <div className="pt-3 border-t border-[#EDEDED]">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#75757A] mb-2">
+                {companyLabel}
+              </h3>
+              <div className="space-y-1 max-h-[240px] overflow-y-auto pr-1">
                 <button
-                  key={aud}
                   type="button"
-                  onClick={() => onAudienceChange(aud)}
-                  className={`py-1.5 text-xs font-medium rounded transition-colors cursor-pointer ${
-                    audienceFilter === aud
-                      ? 'bg-white text-[#DC2626] font-semibold shadow-xs'
-                      : 'text-[#282828] hover:text-[#DC2626]'
+                  onClick={() => onCompanyChange('All')}
+                  className={`w-full text-left text-[13px] px-2.5 py-1.5 rounded transition-colors cursor-pointer ${
+                    companyFilter === 'All'
+                      ? 'bg-[#FEF2F2] text-[#DC2626] font-semibold'
+                      : 'text-[#282828] hover:bg-[#FAFAFA]'
                   }`}
                 >
-                  {aud}
+                  All Companies
                 </button>
-              ))}
+                {availableCompanies.map((company) => (
+                  <button
+                    key={company}
+                    type="button"
+                    onClick={() => onCompanyChange(company)}
+                    className={`w-full text-left text-[13px] px-2.5 py-1.5 rounded transition-colors cursor-pointer ${
+                      companyFilter === company
+                        ? 'bg-[#FEF2F2] text-[#DC2626] font-semibold'
+                        : 'text-[#282828] hover:bg-[#FAFAFA]'
+                    }`}
+                  >
+                    {company}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          ) : null}
 
           {/* Price Tier */}
           <div className="pt-3 border-t border-[#EDEDED]">
@@ -267,23 +327,39 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {/* Quick audience & seller toggles */}
-              <div className="flex items-center gap-1 p-0.5 bg-[#F1F1F2] rounded">
-                {(['All', 'Ladies', 'Men'] as const).map((aud) => (
-                  <button
-                    key={aud}
-                    type="button"
-                    onClick={() => onAudienceChange(aud)}
-                    className={`px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                      audienceFilter === aud
-                        ? 'bg-white text-[#DC2626] font-semibold shadow-xs'
-                        : 'text-[#282828] hover:text-[#DC2626]'
-                    }`}
-                  >
-                    {aud}
-                  </button>
-                ))}
-              </div>
+              {/* Quick audience toggle (fashion only) OR company selector (Cars, Phones, etc.) */}
+              {showAudienceFilter ? (
+                <div className="flex items-center gap-1 p-0.5 bg-[#F1F1F2] rounded">
+                  {(['All', 'Ladies', 'Men'] as const).map((aud) => (
+                    <button
+                      key={aud}
+                      type="button"
+                      onClick={() => onAudienceChange(aud)}
+                      className={`px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        audienceFilter === aud
+                          ? 'bg-white text-[#DC2626] font-semibold shadow-xs'
+                          : 'text-[#282828] hover:text-[#DC2626]'
+                      }`}
+                    >
+                      {aud}
+                    </button>
+                  ))}
+                </div>
+              ) : availableCompanies.length > 0 ? (
+                <select
+                  aria-label={`Filter by ${companyLabel}`}
+                  value={companyFilter}
+                  onChange={(e) => onCompanyChange(e.target.value)}
+                  className="text-xs font-medium text-[#282828] border border-[#C7C7CD] rounded px-2.5 py-1.5 bg-white focus:outline-none focus:border-[#DC2626] max-w-[180px] cursor-pointer"
+                >
+                  <option value="All">All Companies</option>
+                  {availableCompanies.map((company) => (
+                    <option key={company} value={company}>
+                      {company}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
               <button
                 type="button"
                 onClick={onToggleSellerListings}

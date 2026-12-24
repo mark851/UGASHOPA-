@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import {
   ArrowRight,
+  Car,
   ChevronLeft,
   ChevronRight,
   Crown,
@@ -55,10 +56,13 @@ export const HeroMarketplace: React.FC<HeroMarketplaceProps> = ({
   }, [isLoading, slides.length, safeIndex, onChangeSlideIndex]);
 
   const currentSlide = slides[safeIndex];
+  const excludedBannerIds = new Set(['All', 'Handmade Bags', 'Bag Beads', 'Bags & Backpacks']);
+  const bannerCategories = CATEGORIES.filter((cat) => !excludedBannerIds.has(cat.id));
 
   const shortcutTiles = [
     { id: 'clothes', label: 'Clothes Store', sub: 'Ladies & Men', icon: Shirt, tone: 'bg-[#282828] text-white', onClick: () => onSelectCategory('Clothes') },
     { id: 'phones', label: 'Phones Store', sub: 'All Phone Types', icon: Smartphone, tone: 'bg-[#0F766E] text-white', onClick: () => onSelectCategory('Phones') },
+    { id: 'cars', label: 'Cars & Vehicles', sub: 'All Car Types', icon: Car, tone: 'bg-[#334155] text-white', onClick: () => onSelectCategory('Cars') },
     { id: 'watches', label: 'Watches', sub: 'Luxury & Dress', icon: Watch, tone: 'bg-[#1D4ED8] text-white', onClick: () => onSelectCategory('Watches') },
     { id: 'shoes', label: 'Shoes', sub: 'Heels & Loafers', icon: Footprints, tone: 'bg-[#991B1B] text-white', onClick: () => onSelectCategory('Shoes') },
     { id: 'jewelry', label: 'Earrings & Chains', sub: 'Necklaces & Sets', icon: Crown, tone: 'bg-[#8B5CF6] text-white', onClick: () => onSelectCategory('Earrings & Necklaces') },
@@ -77,7 +81,7 @@ export const HeroMarketplace: React.FC<HeroMarketplaceProps> = ({
             Categories
           </div>
           <nav className="flex-1 flex flex-col overflow-y-auto">
-            {CATEGORIES.map((cat) => {
+            {bannerCategories.map((cat) => {
               const isActive = activeCategory === cat.id;
               return (
                 <button
@@ -247,31 +251,9 @@ export const HeroMarketplace: React.FC<HeroMarketplaceProps> = ({
         </div>
       </div>
 
-      {/* Mobile Category Pills Bar */}
-      <div className="flex lg:hidden items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-        {CATEGORIES.map((cat) => {
-          const isActive = activeCategory === cat.id;
-          return (
-            <button
-              key={cat.id}
-              type="button"
-              onClick={() => onSelectCategory(cat.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border ${
-                isActive
-                  ? 'bg-[#DC2626] text-white border-[#DC2626]'
-                  : 'bg-white text-[#282828] border-[#EDEDED]'
-              }`}
-            >
-              <CategoryIcon name={cat.iconName} className="w-3.5 h-3.5" />
-              <span>{cat.shortLabel}</span>
-            </button>
-          );
-        })}
-      </div>
-
       {/* Jumia-style Quick Service / Feature Tiles */}
       <div className="bg-white rounded-md shadow-xs border border-[#EDEDED] p-3">
-        <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
+        <div className="grid grid-cols-3 md:grid-cols-9 gap-2">
           {shortcutTiles.map((tile) => {
             const Icon = tile.icon;
             return (

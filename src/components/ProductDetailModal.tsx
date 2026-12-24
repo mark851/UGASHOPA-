@@ -17,7 +17,12 @@ import {
   Truck,
   X,
 } from 'lucide-react';
-import { formatUGX, UGANDA_DELIVERY_RATES, WHATSAPP_NUMBER } from '../lib/catalog';
+import {
+  categoryUsesAudience,
+  formatUGX,
+  UGANDA_DELIVERY_RATES,
+  WHATSAPP_NUMBER,
+} from '../lib/catalog';
 import { formatWhatsAppPhone } from '../lib/storeUtils';
 import { Product, ProductReview } from '../types';
 
@@ -198,9 +203,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                         Sold by {product.sellerName}
                       </span>
                     )}
-                    {product.audience && (
+                    {categoryUsesAudience(product.category) && product.audience ? (
                       <span className="text-[#75757A]">· {product.audience}</span>
-                    )}
+                    ) : !categoryUsesAudience(product.category) && product.brand ? (
+                      <span className="text-[#75757A]">· {product.brand}</span>
+                    ) : null}
                     {product.isExpress && (
                       <span className="inline-flex items-center gap-1 text-[#DC2626] font-semibold">
                         <Truck className="w-3.5 h-3.5" /> Kampala Express

@@ -33,6 +33,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { SellerCenterModal } from './components/SellerCenterModal';
 import {
+  categoryUsesAudience,
   DEFAULT_MEDIA_LIBRARY,
   HERO_SLIDES,
   HeroSlide,
@@ -124,6 +125,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState('All');
   const [audienceFilter, setAudienceFilter] = useState<AudienceFilter>('All');
+  const [companyFilter, setCompanyFilter] = useState<string>('All');
   const [priceRange, setPriceRange] = useState<PriceRangeFilter>('all');
   const [onlyExpress, setOnlyExpress] = useState(false);
   const [onlyOfficial, setOnlyOfficial] = useState(false);
@@ -615,10 +617,19 @@ export default function App() {
     const q = searchQuery.trim().toLowerCase();
     const list = allMarketplaceProducts.filter((p) => {
       if (activeCategory !== 'All' && p.category !== activeCategory) return false;
-      if (audienceFilter !== 'All' && p.audience && p.audience !== audienceFilter && p.audience !== 'Unisex') {
-        return false;
+      if (audienceFilter !== 'All' && (activeCategory === 'All' || categoryUsesAudience(activeCategory))) {
+        if (!categoryUsesAudience(p.category)) return false;
+        if (!p.audience || (p.audience !== audienceFilter && p.audience !== 'Unisex')) return false;
       }
-      if (audienceFilter !== 'All' && !p.audience) return false;
+      if (companyFilter !== 'All') {
+        const target = companyFilter.toLowerCase();
+        const hayBrand = `${p.brand || ''} ${p.name || ''}`.toLowerCase();
+        const tokens = target.split(/[\/,]+/).map((t) => t.trim()).filter(Boolean);
+        const matchesBrand =
+          hayBrand.includes(target) ||
+          tokens.some((t) => t.length >= 2 && hayBrand.includes(t));
+        if (!matchesBrand) return false;
+      }
       if (onlyExpress && !p.isExpress) return false;
       if (onlyOfficial && !p.isOfficialStore) return false;
       if (onlySellerListings && !p.isSellerListing) return false;
@@ -651,6 +662,7 @@ export default function App() {
     searchQuery,
     activeCategory,
     audienceFilter,
+    companyFilter,
     priceRange,
     onlyExpress,
     onlyOfficial,
@@ -670,6 +682,7 @@ export default function App() {
     setSearchQuery('');
     setActiveCategory('All');
     setAudienceFilter('All');
+    setCompanyFilter('All');
     setPriceRange('all');
     setOnlyExpress(false);
     setOnlyOfficial(false);
@@ -681,6 +694,10 @@ export default function App() {
 
   const handleSelectCategory = (category: string, flash?: boolean) => {
     setActiveCategory(category);
+    setCompanyFilter('All');
+    if (category !== 'All' && !categoryUsesAudience(category)) {
+      setAudienceFilter('All');
+    }
     if (flash !== undefined) setOnlyFlash(flash);
     else setOnlyFlash(false);
     scrollToCatalog();
@@ -1087,7 +1104,7 @@ export default function App() {
       name: safeName,
       brand: safeBrand,
       category: payload.category.trim().slice(0, 60),
-      audience: payload.audience,
+      audience: categoryUsesAudience(payload.category.trim()) ? payload.audience : 'Unisex',
       price: Math.round(payload.price),
       image: coverImage,
       images: storedImages,
@@ -1253,9 +1270,17 @@ export default function App() {
             allProducts={allMarketplaceProducts}
             isLoading={!configLoaded}
             activeCategory={activeCategory}
-            onSelectCategory={setActiveCategory}
+            onSelectCategory={(cat) => {
+              setActiveCategory(cat);
+              setCompanyFilter('All');
+              if (cat !== 'All' && !categoryUsesAudience(cat)) {
+                setAudienceFilter('All');
+              }
+            }}
             audienceFilter={audienceFilter}
             onAudienceChange={setAudienceFilter}
+            companyFilter={companyFilter}
+            onCompanyChange={setCompanyFilter}
             priceRange={priceRange}
             onPriceRangeChange={setPriceRange}
             onlyExpress={onlyExpress}

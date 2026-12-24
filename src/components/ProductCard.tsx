@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Heart, Minus, Plus, ShieldCheck, ShoppingBag, Star, Truck } from 'lucide-react';
-import { formatUGX } from '../lib/catalog';
+import { categoryUsesAudience, formatUGX } from '../lib/catalog';
 import { Product } from '../types';
 
 interface ProductCardProps {
@@ -85,16 +85,24 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                 Seller: {product.sellerName}
               </span>
             ) : null}
-            {(product.isOfficialStore || product.sellerName) && (product.isExpress || product.audience) && (
-              <span aria-hidden="true">·</span>
-            )}
+            {(product.isOfficialStore || product.sellerName) &&
+              (product.isExpress ||
+                (categoryUsesAudience(product.category)
+                  ? Boolean(product.audience)
+                  : Boolean(product.brand && product.brand !== 'UGASHOPA'))) && (
+                <span aria-hidden="true">·</span>
+              )}
             {product.isExpress ? (
               <span className="inline-flex items-center gap-1 text-[#DC2626] font-semibold shrink-0">
                 <Truck className="w-3 h-3" />
                 Express
               </span>
-            ) : product.audience ? (
+            ) : categoryUsesAudience(product.category) && product.audience ? (
               <span className="text-[#75757A] shrink-0">{product.audience}</span>
+            ) : !categoryUsesAudience(product.category) &&
+              product.brand &&
+              product.brand !== 'UGASHOPA' ? (
+              <span className="text-[#75757A] truncate">{product.brand}</span>
             ) : null}
           </div>
 
