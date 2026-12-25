@@ -36,11 +36,12 @@ import {
 import { recompressDataUrl } from './lib/imageUtils';
 import { readLocalStoreConfig } from './lib/localStoreDb';
 import {
-  addServerMediaAsset,
-  clearServerMediaLibrary,
-  deleteServerMediaAsset,
+  addServerMediaAssetResult,
+  clearServerMediaLibraryResult,
+  deleteServerMediaAssetResult,
   fetchImageStorageStatus,
   fetchServerStoreConfig,
+  type ImageStorageStatus,
   saveServerStoreConfigResult,
   syncCloudinaryLibrary,
   uploadImageToServer,
@@ -109,7 +110,9 @@ export default function AdminApp() {
   const [cloudReviews, setCloudReviews] = useState<ProductReview[]>([]);
   const [toastMsg, setToastMsg] = useState('');
   const [connectionChecked, setConnectionChecked] = useState(false);
-  const [cloudinaryConfigured, setCloudinaryConfigured] = useState<boolean | null>(null);
+  const [cloudinaryStatus, setCloudinaryStatus] = useState<ImageStorageStatus | null>(null);
+  const [checkingCloudinary, setCheckingCloudinary] = useState(false);
+  const cloudinaryConfigured = cloudinaryStatus ? cloudinaryStatus.configured : null;
   const serverHasProductsRef = useRef(false);
   const serverHasBannersRef = useRef(false);
   const serverHasMediaRef = useRef(false);
@@ -158,7 +161,7 @@ export default function AdminApp() {
       ]);
       if (!active) return;
       if (storageStatus) {
-        setCloudinaryConfigured(storageStatus.configured);
+        setCloudinaryStatus(storageStatus);
       }
 
       const localMerged = { ...(initialCache || {}), ...(idbCache || {}) };
@@ -302,6 +305,15 @@ export default function AdminApp() {
       return;
     }
 
+    let statusActive = true;
+    void user
+      .getIdToken()
+      .then((token) => fetchImageStorageStatus(token, true))
+      .then((status) => {
+        if (statusActive) setCloudinaryStatus(status);
+      })
+      .catch(() => {});
+
     const unsubOrders = onSnapshot(
       query(collection(db, 'orders'), limit(60)),
       (snap) => {
@@ -351,6 +363,7 @@ export default function AdminApp() {
     );
 
     return () => {
+      statusActive = false;
       unsubOrders();
       unsubListings();
     };
@@ -840,14 +853,15 @@ export default function AdminApp() {
     setMediaLibrary([]);
     writeStoreConfigCache({ media: [], mediaCleared: true });
     const token = await getAdminIdToken();
-    const ok = await clearServerMediaLibrary(token);
-    if (ok) {
+    const res = await clearServerMediaLibraryResult(token);
+    if (res.ok) {
       serverHasMediaRef.current = true;
     }
     showToast(
-      ok
+      res.ok
         ? 'All storefront images deleted — ready to upload yours'
-        : 'All images deleted on this browser',
+        : `Deleted locally only — ${res.error || 'could not sync to Cloudinary'}`,
+      res.ok ? 3000 : 6000,
     );
   };
 
@@ -891,7 +905,7 @@ export default function AdminApp() {
       return safeUrl;
     }
 
-    const serverRes = await addServerMediaAsset(
+    const serverRes = await addServerMediaAssetResult(
       {
         label,
         url: targetUrl,
@@ -900,19 +914,22 @@ export default function AdminApp() {
       token,
     );
 
-    if (serverRes) {
+    if (serverRes.data) {
       serverHasMediaRef.current = true;
-      setMediaLibrary(serverRes.media);
-      writeStoreConfigCache({ media: serverRes.media, mediaCleared: false });
+      setMediaLibrary(serverRes.data.media);
+      writeStoreConfigCache({ media: serverRes.data.media, mediaCleared: false });
       showToast(
         cloudinaryConfigured
           ? 'Image uploaded to Cloudinary'
           : 'Image uploaded to storefront library',
       );
-      return serverRes.asset.url || targetUrl;
+      return serverRes.data.asset.url || targetUrl;
     }
 
-    showToast('Image uploaded to Cloudinary (library sync retry pending)', 4500);
+    showToast(
+      `Image uploaded, but library sync failed — ${serverRes.error || 'please retry'}`,
+      6000,
+    );
     return targetUrl;
   };
 
@@ -928,11 +945,15 @@ export default function AdminApp() {
 
     if (serverHasMediaRef.current) {
       const token = await getAdminIdToken();
-      const res = await deleteServerMediaAsset(id, token);
-      if (res) {
-        setMediaLibrary(res.media);
-        writeStoreConfigCache({ media: res.media, mediaCleared: res.mediaCleared });
+      const res = await deleteServerMediaAssetResult(id, token);
+      if (res.data) {
+        setMediaLibrary(res.data.media);
+        writeStoreConfigCache({ media: res.data.media, mediaCleared: res.data.mediaCleared });
         showToast('Image deleted from library');
+        return;
+      }
+      if (res.error) {
+        showToast(`Deleted locally only — ${res.error}`, 6000);
         return;
       }
     }
@@ -943,7 +964,7 @@ export default function AdminApp() {
     const token = await getAdminIdToken();
     const res = await syncCloudinaryLibrary(token);
     if (!res.ok) {
-      showToast(res.error || 'Could not sync from Cloudinary');
+      showToast(res.error || 'Could not sync from Cloudinary', 6000);
       return;
     }
     serverHasMediaRef.current = true;
@@ -955,6 +976,24 @@ export default function AdminApp() {
         ? `Imported ${res.importedCount} image${res.importedCount === 1 ? '' : 's'} from Cloudinary`
         : 'Library is already synced with Cloudinary',
     );
+  };
+
+  const handleRecheckCloudinary = async () => {
+    setCheckingCloudinary(true);
+    try {
+      const token = await getAdminIdToken();
+      const status = await fetchImageStorageStatus(token, Boolean(token));
+      setCloudinaryStatus(status);
+      if (status.configured && status.verified !== false) {
+        showToast('Cloudinary connection verified');
+      } else if (status.error) {
+        showToast(status.error, 6000);
+      } else if (status.missing && status.missing.length > 0) {
+        showToast(`Missing env var: ${status.missing.join(', ')}`, 6000);
+      }
+    } finally {
+      setCheckingCloudinary(false);
+    }
   };
 
   const handleSaveSettings = async (
@@ -1155,7 +1194,10 @@ export default function AdminApp() {
         onAddMediaAsset={handleAddMediaAsset}
         onDeleteMediaAsset={handleDeleteMediaAsset}
         onSyncCloudinary={handleSyncCloudinary}
+        onRecheckCloudinary={handleRecheckCloudinary}
+        checkingCloudinary={checkingCloudinary}
         cloudinaryConfigured={cloudinaryConfigured}
+        cloudinaryStatus={cloudinaryStatus}
         onDeleteReview={handleDeleteReview}
         onSaveSettings={handleSaveSettings}
       />

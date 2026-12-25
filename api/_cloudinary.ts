@@ -2,8 +2,20 @@ import crypto from 'crypto';
 import type { IncomingMessage, ServerResponse } from 'http';
 
 export const ADMIN_EMAIL = 'makabalasamuel0@gmail.com';
+function cleanEnvValue(raw: string | undefined): string {
+  let value = (raw || '').trim();
+  if (
+    value.length >= 2 &&
+    ((value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'")))
+  ) {
+    value = value.slice(1, -1).trim();
+  }
+  return value;
+}
+
 const FIREBASE_PROJECT_ID =
-  (process.env.FIREBASE_PROJECT_ID || '').trim() || 'gen-lang-client-0494510816';
+  cleanEnvValue(process.env.FIREBASE_PROJECT_ID) || 'gen-lang-client-0494510816';
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const MAX_DATA_ITEMS = 300;
 const DATA_URL_RE = /^data:image\/(jpeg|jpg|png|webp|gif);base64,([A-Za-z0-9+/=]+)$/;
@@ -108,28 +120,188 @@ export interface CloudinaryConfig {
   folder: string;
 }
 
+export interface CloudinaryDiagnostics {
+  configured: boolean;
+  provider: 'cloudinary' | 'local';
+  missing: string[];
+  wrongPrefixKeys: string[];
+  malformedUrl: boolean;
+}
+
+function normalizeCloudName(raw: string): string {
+  const cleaned = cleanEnvValue(raw);
+  if (!cleaned) return '';
+  if (cleaned.startsWith('http://') || cleaned.startsWith('https://')) {
+    try {
+      const parsed = new URL(cleaned);
+      if (parsed.hostname === 'res.cloudinary.com') {
+        const seg = parsed.pathname.split('/').filter(Boolean)[0];
+        if (seg) return seg;
+      }
+      const match = parsed.hostname.match(/^([^.]+)\.cloudinary\.com$/i);
+      if (match?.[1]) return match[1];
+    } catch {
+      return cleaned;
+    }
+  }
+  return cleaned;
+}
+
+function getWrongPrefixCloudinaryKeys(): string[] {
+  const badKeys: string[] = [];
+  for (const key of Object.keys(process.env)) {
+    if (
+      /^(VITE|NEXT_PUBLIC|REACT_APP|PUBLIC)_CLOUDINARY_(CLOUD_NAME|API_KEY|API_SECRET|URL)$/i.test(
+        key,
+      ) &&
+      cleanEnvValue(process.env[key]).length > 0
+    ) {
+      badKeys.push(key);
+    }
+  }
+  return badKeys.sort();
+}
+
 export function getCloudinaryConfig(): CloudinaryConfig | null {
-  let cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
-  let apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
-  let apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
-  const rawFolder = (process.env.CLOUDINARY_FOLDER || 'ugashopa').trim();
+  let cloudName = normalizeCloudName(process.env.CLOUDINARY_CLOUD_NAME || '');
+  let apiKey = cleanEnvValue(process.env.CLOUDINARY_API_KEY);
+  let apiSecret = cleanEnvValue(process.env.CLOUDINARY_API_SECRET);
+  const rawFolder = cleanEnvValue(process.env.CLOUDINARY_FOLDER) || 'ugashopa';
   const folder = rawFolder.replace(/[^a-zA-Z0-9/_-]/g, '').replace(/^\/+|\/+$/g, '') || 'ugashopa';
 
-  if ((!cloudName || !apiKey || !apiSecret) && process.env.CLOUDINARY_URL) {
+  const rawUrl = cleanEnvValue(process.env.CLOUDINARY_URL);
+  if ((!cloudName || !apiKey || !apiSecret) && rawUrl) {
     try {
-      const parsed = new URL(process.env.CLOUDINARY_URL.trim());
+      const parsed = new URL(rawUrl);
       if (parsed.protocol === 'cloudinary:') {
-        cloudName = cloudName || parsed.hostname;
-        apiKey = apiKey || decodeURIComponent(parsed.username);
-        apiSecret = apiSecret || decodeURIComponent(parsed.password);
+        cloudName = cloudName || normalizeCloudName(parsed.hostname);
+        apiKey = apiKey || decodeURIComponent(parsed.username).trim();
+        apiSecret = apiSecret || decodeURIComponent(parsed.password).trim();
       }
     } catch {
-      // Ignore malformed CLOUDINARY_URL
+      // Ignore malformed CLOUDINARY_URL (reported by getCloudinaryDiagnostics)
     }
   }
 
   if (!cloudName || !apiKey || !apiSecret) return null;
   return { cloudName, apiKey, apiSecret, folder };
+}
+
+export function getCloudinaryDiagnostics(): CloudinaryDiagnostics {
+  const cfg = getCloudinaryConfig();
+  const rawUrl = cleanEnvValue(process.env.CLOUDINARY_URL);
+  let malformedUrl = false;
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl);
+      if (
+        parsed.protocol !== 'cloudinary:' ||
+        !parsed.hostname ||
+        !parsed.username ||
+        !parsed.password
+      ) {
+        malformedUrl = true;
+      }
+    } catch {
+      malformedUrl = true;
+    }
+  }
+
+  const missing: string[] = [];
+  if (!cfg) {
+    if (!normalizeCloudName(process.env.CLOUDINARY_CLOUD_NAME || '')) {
+      missing.push('CLOUDINARY_CLOUD_NAME');
+    }
+    if (!cleanEnvValue(process.env.CLOUDINARY_API_KEY)) {
+      missing.push('CLOUDINARY_API_KEY');
+    }
+    if (!cleanEnvValue(process.env.CLOUDINARY_API_SECRET)) {
+      missing.push('CLOUDINARY_API_SECRET');
+    }
+  }
+
+  return {
+    configured: Boolean(cfg),
+    provider: cfg ? 'cloudinary' : 'local',
+    missing,
+    wrongPrefixKeys: getWrongPrefixCloudinaryKeys(),
+    malformedUrl,
+  };
+}
+
+function redactCloudinaryMessage(message: string, cfg: CloudinaryConfig): string {
+  let safe = message;
+  if (cfg.apiSecret) {
+    safe = safe.split(cfg.apiSecret).join('[redacted]');
+  }
+  if (cfg.apiKey && cfg.apiKey.length >= 6) {
+    safe = safe.split(cfg.apiKey).join('[redacted]');
+  }
+  return safe.replace(/\s+/g, ' ').trim().slice(0, 180);
+}
+
+function extractCloudinaryErrorMessage(
+  rawText: string,
+  status: number,
+  cfg: CloudinaryConfig,
+): string {
+  let parsedMsg = '';
+  try {
+    const json = JSON.parse(rawText) as { error?: { message?: string } | string };
+    if (typeof json?.error === 'string') parsedMsg = json.error;
+    else if (typeof json?.error?.message === 'string') parsedMsg = json.error.message;
+  } catch {
+    parsedMsg = rawText;
+  }
+  const safeDetail = redactCloudinaryMessage(parsedMsg, cfg);
+  if (status === 401) {
+    return `Cloudinary rejected your API Key or API Secret (HTTP 401). Double-check CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET${safeDetail ? ` — ${safeDetail}` : ''}.`;
+  }
+  if (status === 404) {
+    return `Cloudinary cloud name was not found (HTTP 404). Double-check CLOUDINARY_CLOUD_NAME${safeDetail ? ` — ${safeDetail}` : ''}.`;
+  }
+  if (status === 403) {
+    return `Cloudinary denied access (HTTP 403). Check your account status and API permissions${safeDetail ? ` — ${safeDetail}` : ''}.`;
+  }
+  return `Cloudinary request failed (HTTP ${status})${safeDetail ? `: ${safeDetail}` : ''}.`;
+}
+
+export async function verifyCloudinaryConnection(
+  cfg: CloudinaryConfig,
+): Promise<{ verified: boolean; authStatus: number; error?: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const basic = Buffer.from(`${cfg.apiKey}:${cfg.apiSecret}`).toString('base64');
+    const res = await fetch(
+      `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/ping`,
+      {
+        headers: { Authorization: `Basic ${basic}` },
+        cache: 'no-store',
+        signal: controller.signal,
+      },
+    );
+    if (res.ok) {
+      return { verified: true, authStatus: res.status };
+    }
+    const text = await res.text().catch(() => '');
+    return {
+      verified: false,
+      authStatus: res.status,
+      error: extractCloudinaryErrorMessage(text, res.status, cfg),
+    };
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    return {
+      verified: false,
+      authStatus: 0,
+      error: isAbort
+        ? 'Timed out while contacting Cloudinary.'
+        : 'Network error while verifying Cloudinary credentials.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function signCloudinaryParams(params: Record<string, string>, apiSecret: string): string {
@@ -195,9 +367,11 @@ export async function uploadImageDataUrlToCloudinary(
   const hash = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 32);
   const safeSubfolder = subfolder.replace(/[^a-zA-Z0-9/_-]/g, '').replace(/^\/+|\/+$/g, '');
   const targetFolder = safeSubfolder ? `${cfg.folder}/${safeSubfolder}` : cfg.folder;
+  const fullPublicId = `${targetFolder}/${hash}`;
   const timestamp = String(Math.floor(Date.now() / 1000));
+  // Omit separate `folder` param and pass full `public_id` so Fixed & Dynamic Folder Mode store at the exact same path
   const signature = signCloudinaryParams(
-    { folder: targetFolder, overwrite: 'true', public_id: hash, timestamp },
+    { overwrite: 'true', public_id: fullPublicId, timestamp },
     cfg.apiSecret,
   );
   const dataUri = `data:${EXT_TO_MIME[ext]};base64,${buf.toString('base64')}`;
@@ -206,8 +380,7 @@ export async function uploadImageDataUrlToCloudinary(
   form.set('file', dataUri);
   form.set('api_key', cfg.apiKey);
   form.set('timestamp', timestamp);
-  form.set('folder', targetFolder);
-  form.set('public_id', hash);
+  form.set('public_id', fullPublicId);
   form.set('overwrite', 'true');
   form.set('signature', signature);
 
@@ -221,7 +394,7 @@ export async function uploadImageDataUrlToCloudinary(
   );
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`Cloudinary upload failed (${res.status})${text ? `: ${text.slice(0, 160)}` : ''}`);
+    throw new Error(extractCloudinaryErrorMessage(text, res.status, cfg));
   }
   const data = (await res.json()) as { secure_url?: string; bytes?: number };
   if (!data.secure_url || !data.secure_url.startsWith('https://')) {
@@ -520,7 +693,7 @@ export async function writeStoreStateToCloudinary(
   );
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`Failed to save store config to Cloudinary (${res.status}): ${text.slice(0, 140)}`);
+    throw new Error(extractCloudinaryErrorMessage(text, res.status, cfg));
   }
   try {
     const uploaded = (await res.json()) as { public_id?: string; version?: number };
@@ -541,10 +714,41 @@ export async function writeStoreStateToCloudinary(
 
 export async function listCloudinaryFolderAssets(cfg: CloudinaryConfig): Promise<StoredMediaAsset[]> {
   const basic = Buffer.from(`${cfg.apiKey}:${cfg.apiSecret}`).toString('base64');
+  const mapResources = (
+    resources: {
+      public_id?: string;
+      secure_url?: string;
+      created_at?: string;
+      display_name?: string;
+      asset_folder?: string;
+    }[],
+  ): StoredMediaAsset[] =>
+    resources
+      .filter((r) => typeof r.secure_url === 'string' && r.secure_url.startsWith('https://'))
+      .map((r) => {
+        const publicId = String(r.public_id || '');
+        const assetFolder = String(r.asset_folder || '');
+        const labelSource = r.display_name || publicId.split('/').pop() || 'Cloudinary Image';
+        const safeId =
+          `cld_${publicId}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || `cld_${Date.now()}`;
+        return {
+          id: safeId,
+          label: String(labelSource).replace(/[_-]+/g, ' ').slice(0, 120),
+          url: String(r.secure_url),
+          category:
+            publicId.includes('/sellers/') || assetFolder.includes('/sellers')
+              ? 'Sellers'
+              : 'Banners',
+          createdAtMs: r.created_at ? Date.parse(r.created_at) || Date.now() : Date.now(),
+        };
+      })
+      .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+
   const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/resources/image?type=upload&prefix=${encodeURIComponent(`${cfg.folder}/`)}&max_results=100`;
-  const res = await fetch(endpoint, { headers: { Authorization: `Basic ${basic}` } });
+  const res = await fetch(endpoint, { headers: { Authorization: `Basic ${basic}` }, cache: 'no-store' });
   if (!res.ok) {
-    throw new Error(`Could not list Cloudinary images (${res.status})`);
+    const text = await res.text().catch(() => '');
+    throw new Error(extractCloudinaryErrorMessage(text, res.status, cfg));
   }
   const data = (await res.json()) as {
     resources?: {
@@ -552,23 +756,39 @@ export async function listCloudinaryFolderAssets(cfg: CloudinaryConfig): Promise
       secure_url?: string;
       created_at?: string;
       display_name?: string;
+      asset_folder?: string;
     }[];
   };
-  return (Array.isArray(data.resources) ? data.resources : [])
-    .filter((r) => typeof r.secure_url === 'string' && r.secure_url.startsWith('https://'))
-    .map((r) => {
+  const prefixItems = mapResources(Array.isArray(data.resources) ? data.resources : []);
+  if (prefixItems.length > 0) return prefixItems;
+
+  // Dynamic Folder Mode fallback: check recently uploaded assets placed in cfg.folder via asset_folder
+  const fallbackRes = await fetch(
+    `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/resources/image?type=upload&max_results=100`,
+    { headers: { Authorization: `Basic ${basic}` }, cache: 'no-store' },
+  );
+  if (!fallbackRes.ok) return [];
+  const fallbackData = (await fallbackRes.json()) as {
+    resources?: {
+      public_id?: string;
+      secure_url?: string;
+      created_at?: string;
+      display_name?: string;
+      asset_folder?: string;
+    }[];
+  };
+  const matched = (Array.isArray(fallbackData.resources) ? fallbackData.resources : []).filter(
+    (r) => {
       const publicId = String(r.public_id || '');
-      const labelSource = r.display_name || publicId.split('/').pop() || 'Cloudinary Image';
-      const safeId = `cld_${publicId}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || `cld_${Date.now()}`;
-      return {
-        id: safeId,
-        label: String(labelSource).replace(/[_-]+/g, ' ').slice(0, 120),
-        url: String(r.secure_url),
-        category: publicId.includes('/sellers/') ? 'Sellers' : 'Banners',
-        createdAtMs: r.created_at ? Date.parse(r.created_at) || Date.now() : Date.now(),
-      };
-    })
-    .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+      const assetFolder = String(r.asset_folder || '');
+      return (
+        publicId.startsWith(`${cfg.folder}/`) ||
+        assetFolder === cfg.folder ||
+        assetFolder.startsWith(`${cfg.folder}/`)
+      );
+    },
+  );
+  return mapResources(matched);
 }
 
 export function isSafeImageUrl(url: unknown): url is string {
@@ -745,8 +965,9 @@ export async function verifyBearerUser(
   req: ApiRequest,
 ): Promise<{ uid: string; email: string; emailVerified: boolean } | null> {
   const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
-  if (!authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice(7).trim();
+  const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+  if (!bearerMatch) return null;
+  const token = bearerMatch[1].trim();
   const parts = token.split('.');
   if (parts.length !== 3) return null;
 
@@ -798,6 +1019,15 @@ export async function verifyBearerUser(
   };
 }
 
+export async function isAuthorizedAdmin(req: ApiRequest): Promise<boolean> {
+  try {
+    const user = await verifyBearerUser(req);
+    return Boolean(user && user.email.toLowerCase() === ADMIN_EMAIL && user.emailVerified);
+  } catch {
+    return false;
+  }
+}
+
 export async function requireAdmin(req: ApiRequest, res: ApiResponse): Promise<boolean> {
   try {
     const user = await verifyBearerUser(req);
@@ -805,7 +1035,7 @@ export async function requireAdmin(req: ApiRequest, res: ApiResponse): Promise<b
       sendJson(res, 401, { error: 'Admin sign-in required.' });
       return false;
     }
-    if (user.email !== ADMIN_EMAIL || !user.emailVerified) {
+    if (user.email.toLowerCase() !== ADMIN_EMAIL || !user.emailVerified) {
       sendJson(res, 403, { error: 'Only the verified store admin can perform this action.' });
       return false;
     }

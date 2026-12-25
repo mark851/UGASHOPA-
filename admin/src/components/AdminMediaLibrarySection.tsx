@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { HeroSlide } from '../lib/catalog';
 import { compressImageFile } from '../lib/imageUtils';
+import type { ImageStorageStatus } from '../lib/mediaApi';
 import { MediaAsset, Product } from '../types';
 
 interface AdminMediaLibrarySectionProps {
@@ -22,8 +23,12 @@ interface AdminMediaLibrarySectionProps {
   onResetMediaLibrary: () => Promise<void>;
   onDeleteMediaAsset: (id: string) => Promise<void>;
   onClearMediaLibrary: () => Promise<void>;
+  onAddMediaAsset?: (asset: Omit<MediaAsset, 'id' | 'createdAtMs'>) => Promise<string | void>;
   onSyncCloudinary: () => Promise<void>;
+  onRecheckCloudinary?: () => Promise<void>;
+  checkingCloudinary?: boolean;
   cloudinaryConfigured: boolean | null;
+  cloudinaryStatus?: ImageStorageStatus | null;
 }
 
 const MEDIA_CATEGORIES = [
@@ -60,8 +65,12 @@ export const AdminMediaLibrarySection: React.FC<AdminMediaLibrarySectionProps> =
   onResetMediaLibrary,
   onDeleteMediaAsset,
   onClearMediaLibrary,
+  onAddMediaAsset,
   onSyncCloudinary,
+  onRecheckCloudinary,
+  checkingCloudinary = false,
   cloudinaryConfigured,
+  cloudinaryStatus = null,
 }) => {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
@@ -100,23 +109,39 @@ export const AdminMediaLibrarySection: React.FC<AdminMediaLibrarySectionProps> =
     setErrorMsg('');
     setUploading(true);
     try {
-      const added: MediaAsset[] = [];
-      for (const file of files) {
-        const compressed = await compressImageFile(file, 1080, 0.8, 320000);
-        const cleanName =
-          newLabel.trim() && files.length === 1
-            ? newLabel.trim()
-            : file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 48) || 'Uploaded Image';
-        added.push({
-          id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          label: cleanName,
-          url: compressed,
-          category: newCategory === 'All' ? 'Banners' : newCategory,
-          createdAtMs: Date.now(),
-        });
+      if (onAddMediaAsset) {
+        for (const file of files) {
+          const compressed = await compressImageFile(file, 1080, 0.8, 320000);
+          const cleanName =
+            newLabel.trim() && files.length === 1
+              ? newLabel.trim()
+              : file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 48) ||
+                'Uploaded Image';
+          await onAddMediaAsset({
+            label: cleanName,
+            url: compressed,
+            category: newCategory === 'All' ? 'Banners' : newCategory,
+          });
+        }
+      } else {
+        const added: MediaAsset[] = [];
+        for (const file of files) {
+          const compressed = await compressImageFile(file, 1080, 0.8, 320000);
+          const cleanName =
+            newLabel.trim() && files.length === 1
+              ? newLabel.trim()
+              : file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 48) ||
+                'Uploaded Image';
+          added.push({
+            id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            label: cleanName,
+            url: compressed,
+            category: newCategory === 'All' ? 'Banners' : newCategory,
+            createdAtMs: Date.now(),
+          });
+        }
+        await onSaveMediaLibrary([...added, ...mediaLibrary]);
       }
-      const next = [...added, ...mediaLibrary];
-      await onSaveMediaLibrary(next);
       setNewLabel('');
     } catch {
       setErrorMsg('Could not process one or more selected images.');
@@ -243,14 +268,64 @@ export const AdminMediaLibrarySection: React.FC<AdminMediaLibrarySectionProps> =
         </div>
       </div>
 
-      {cloudinaryConfigured === true && (
-        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-900">
-          <strong>Cloudinary connected:</strong> Uploaded images are stored in Cloudinary and served to both the customer website and admin panel.
+      {onRecheckCloudinary && (
+        <div className="flex items-center justify-end">
+          <button
+            type="button"
+            disabled={checkingCloudinary}
+            onClick={onRecheckCloudinary}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white border border-slate-200 hover:border-slate-300 disabled:opacity-60 text-slate-700 text-[11px] font-semibold rounded cursor-pointer"
+          >
+            <RotateCcw className={`w-3 h-3 ${checkingCloudinary ? 'animate-spin' : ''}`} />
+            <span>{checkingCloudinary ? 'Testing Connection...' : 'Test Cloudinary Connection'}</span>
+          </button>
         </div>
       )}
+
+      {cloudinaryConfigured === true && cloudinaryStatus?.verified === false && (
+        <div className="rounded-md border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900 space-y-1">
+          <p>
+            <strong>Cloudinary keys were found, but connection failed:</strong>{' '}
+            {cloudinaryStatus.error || 'Cloudinary rejected the credentials.'}
+          </p>
+          <p className="text-[11px] text-rose-800">
+            Update the Environment Variables in both Vercel projects (without quotes), then redeploy both projects.
+          </p>
+        </div>
+      )}
+
+      {cloudinaryConfigured === true && cloudinaryStatus?.verified !== false && (
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-900">
+          <strong>
+            {cloudinaryStatus?.verified ? 'Cloudinary connected & verified:' : 'Cloudinary connected:'}
+          </strong>{' '}
+          Uploaded images are stored in Cloudinary and served to both the customer website and admin panel.
+        </div>
+      )}
+
       {cloudinaryConfigured === false && (
-        <div className="rounded-md border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
-          <strong>Cloudinary setup needed:</strong> Add <code>CLOUDINARY_CLOUD_NAME</code>, <code>CLOUDINARY_API_KEY</code>, and <code>CLOUDINARY_API_SECRET</code> in <strong>both Vercel projects (Environment Variables)</strong> and <strong>Settings → Secrets</strong> so images upload straight to Cloudinary and sync between your Admin Panel and Customer Website.
+        <div className="rounded-md border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 space-y-1">
+          <p>
+            <strong>Cloudinary setup needed:</strong>{' '}
+            {cloudinaryStatus?.error
+              ? cloudinaryStatus.error
+              : 'Add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET in both Vercel projects (Environment Variables) and redeploy.'}
+          </p>
+          {cloudinaryStatus?.missing && cloudinaryStatus.missing.length > 0 && (
+            <p className="text-[11px] text-amber-800">
+              Missing on this server: <code>{cloudinaryStatus.missing.join(', ')}</code>.
+            </p>
+          )}
+          {cloudinaryStatus?.wrongPrefixKeys && cloudinaryStatus.wrongPrefixKeys.length > 0 && (
+            <p className="text-[11px] text-rose-800 font-semibold">
+              Wrong variable prefix detected: <code>{cloudinaryStatus.wrongPrefixKeys.join(', ')}</code>. Remove <code>VITE_</code> / <code>NEXT_PUBLIC_</code> so the server can read them, then redeploy.
+            </p>
+          )}
+          {cloudinaryStatus?.malformedUrl && (
+            <p className="text-[11px] text-rose-800 font-semibold">
+              <code>CLOUDINARY_URL</code> is malformed. Use format <code>cloudinary://API_KEY:API_SECRET@CLOUD_NAME</code>.
+            </p>
+          )}
         </div>
       )}
 

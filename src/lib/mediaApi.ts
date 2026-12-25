@@ -4,6 +4,13 @@ import type { StoreConfigCache } from './storeUtils';
 export interface ImageStorageStatus {
   configured: boolean;
   provider: 'cloudinary' | 'local';
+  missing?: string[];
+  wrongPrefixKeys?: string[];
+  malformedUrl?: boolean;
+  verified?: boolean;
+  authStatus?: number;
+  error?: string;
+  httpStatus?: number;
 }
 
 export interface StoreConfigPatch extends Partial<StoreConfigCache> {
@@ -33,21 +40,70 @@ async function fetchWithTimeout(
   }
 }
 
-export async function fetchImageStorageStatus(): Promise<ImageStorageStatus | null> {
+export async function fetchImageStorageStatus(
+  idToken?: string,
+  verify = false,
+): Promise<ImageStorageStatus> {
   try {
+    const query = verify ? `?verify=1&t=${Date.now()}` : `?t=${Date.now()}`;
+    const headers: Record<string, string> = {};
+    if (verify && idToken) {
+      headers.Authorization = `Bearer ${idToken}`;
+    }
     const res = await fetchWithTimeout(
-      `/api/cloudinary/status?t=${Date.now()}`,
-      { cache: 'no-store' },
-      5000,
+      `/api/cloudinary/status${query}`,
+      { cache: 'no-store', headers },
+      verify ? 9000 : 5000,
     );
-    if (!res.ok) return null;
+    if (!res.ok) {
+      let errMsg: string | undefined;
+      try {
+        const body = (await res.json()) as { error?: string };
+        if (typeof body?.error === 'string' && body.error.trim()) {
+          errMsg = body.error.trim();
+        }
+      } catch {
+        // Response may be HTML (e.g. 404/500 rewrite)
+      }
+      return {
+        configured: false,
+        provider: 'local',
+        httpStatus: res.status,
+        error:
+          errMsg ||
+          (res.status === 404
+            ? 'API route /api/cloudinary/status returned 404. Make sure Vercel deployed the api/ folder.'
+            : `Could not reach image storage status endpoint (HTTP ${res.status}).`),
+      };
+    }
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return {
+        configured: false,
+        provider: 'local',
+        httpStatus: res.status,
+        error:
+          'API route /api/cloudinary/status did not return JSON. Check Vercel rewrites and root directory settings.',
+      };
+    }
     const data = (await res.json()) as Partial<ImageStorageStatus>;
     return {
       configured: Boolean(data.configured),
       provider: data.provider === 'cloudinary' ? 'cloudinary' : 'local',
+      missing: Array.isArray(data.missing) ? data.missing : [],
+      wrongPrefixKeys: Array.isArray(data.wrongPrefixKeys) ? data.wrongPrefixKeys : [],
+      malformedUrl: Boolean(data.malformedUrl),
+      ...(typeof data.verified === 'boolean' ? { verified: data.verified } : {}),
+      ...(typeof data.authStatus === 'number' ? { authStatus: data.authStatus } : {}),
+      ...(typeof data.error === 'string' && data.error.trim() ? { error: data.error.trim() } : {}),
+      httpStatus: res.status,
     };
   } catch {
-    return null;
+    return {
+      configured: false,
+      provider: 'local',
+      error: 'Network error while checking Cloudinary connection status.',
+    };
   }
 }
 
@@ -241,10 +297,16 @@ export async function syncCloudinaryLibrary(
   }
 }
 
-export async function addServerMediaAsset(
+export interface AddMediaAssetResult {
+  data: { asset: MediaAsset; media: MediaAsset[] } | null;
+  error?: string;
+  status?: number;
+}
+
+export async function addServerMediaAssetResult(
   asset: Omit<MediaAsset, 'id' | 'createdAtMs'>,
   idToken?: string,
-): Promise<{ asset: MediaAsset; media: MediaAsset[] } | null> {
+): Promise<AddMediaAssetResult> {
   try {
     const res = await fetchWithTimeout(
       '/api/media',
@@ -255,17 +317,49 @@ export async function addServerMediaAsset(
       },
       15000,
     );
-    if (!res.ok) return null;
-    return (await res.json()) as { asset: MediaAsset; media: MediaAsset[] };
+    if (!res.ok) {
+      let errMsg: string | undefined;
+      try {
+        const errBody = (await res.json()) as { error?: string };
+        if (typeof errBody?.error === 'string' && errBody.error.trim()) {
+          errMsg = errBody.error.trim();
+        }
+      } catch {
+        // Ignore JSON parse failure
+      }
+      return {
+        data: null,
+        status: res.status,
+        error: errMsg || `Could not save image to library (HTTP ${res.status}).`,
+      };
+    }
+    return {
+      data: (await res.json()) as { asset: MediaAsset; media: MediaAsset[] },
+      status: res.status,
+    };
   } catch {
-    return null;
+    return { data: null, error: 'Network error while saving image to library.' };
   }
 }
 
-export async function deleteServerMediaAsset(
+export async function addServerMediaAsset(
+  asset: Omit<MediaAsset, 'id' | 'createdAtMs'>,
+  idToken?: string,
+): Promise<{ asset: MediaAsset; media: MediaAsset[] } | null> {
+  const result = await addServerMediaAssetResult(asset, idToken);
+  return result.data;
+}
+
+export interface DeleteMediaAssetResult {
+  data: { media: MediaAsset[]; mediaCleared: boolean } | null;
+  error?: string;
+  status?: number;
+}
+
+export async function deleteServerMediaAssetResult(
   id: string,
   idToken?: string,
-): Promise<{ media: MediaAsset[]; mediaCleared: boolean } | null> {
+): Promise<DeleteMediaAssetResult> {
   try {
     const headers = await authHeaders(idToken);
     const url = `/api/media/${encodeURIComponent(id)}`;
@@ -281,14 +375,42 @@ export async function deleteServerMediaAsset(
         12000,
       );
     }
-    if (!res.ok) return null;
-    return (await res.json()) as { media: MediaAsset[]; mediaCleared: boolean };
+    if (!res.ok) {
+      let errMsg: string | undefined;
+      try {
+        const errBody = (await res.json()) as { error?: string };
+        if (typeof errBody?.error === 'string' && errBody.error.trim()) {
+          errMsg = errBody.error.trim();
+        }
+      } catch {
+        // Ignore JSON parse failure
+      }
+      return {
+        data: null,
+        status: res.status,
+        error: errMsg || `Could not delete image (HTTP ${res.status}).`,
+      };
+    }
+    return {
+      data: (await res.json()) as { media: MediaAsset[]; mediaCleared: boolean },
+      status: res.status,
+    };
   } catch {
-    return null;
+    return { data: null, error: 'Network error while deleting image.' };
   }
 }
 
-export async function clearServerMediaLibrary(idToken?: string): Promise<boolean> {
+export async function deleteServerMediaAsset(
+  id: string,
+  idToken?: string,
+): Promise<{ media: MediaAsset[]; mediaCleared: boolean } | null> {
+  const result = await deleteServerMediaAssetResult(id, idToken);
+  return result.data;
+}
+
+export async function clearServerMediaLibraryResult(
+  idToken?: string,
+): Promise<{ ok: boolean; error?: string; status?: number }> {
   try {
     const headers = await authHeaders(idToken);
     let res = await fetchWithTimeout('/api/media', { method: 'DELETE', headers }, 12000);
@@ -303,8 +425,29 @@ export async function clearServerMediaLibrary(idToken?: string): Promise<boolean
         12000,
       );
     }
-    return res.ok;
+    if (!res.ok) {
+      let errMsg: string | undefined;
+      try {
+        const errBody = (await res.json()) as { error?: string };
+        if (typeof errBody?.error === 'string' && errBody.error.trim()) {
+          errMsg = errBody.error.trim();
+        }
+      } catch {
+        // Ignore JSON parse failure
+      }
+      return {
+        ok: false,
+        status: res.status,
+        error: errMsg || `Could not clear image library (HTTP ${res.status}).`,
+      };
+    }
+    return { ok: true, status: res.status };
   } catch {
-    return false;
+    return { ok: false, error: 'Network error while clearing image library.' };
   }
+}
+
+export async function clearServerMediaLibrary(idToken?: string): Promise<boolean> {
+  const result = await clearServerMediaLibraryResult(idToken);
+  return result.ok;
 }

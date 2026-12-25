@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { ADMIN_EMAIL } from '../lib/firebase';
 import { HeroSlide } from '../lib/catalog';
+import type { ImageStorageStatus } from '../lib/mediaApi';
 import {
   MediaAsset,
   Order,
@@ -93,7 +94,10 @@ interface AdminPortalProps {
   onAddMediaAsset: (asset: Omit<MediaAsset, 'id' | 'createdAtMs'>) => Promise<string | void>;
   onDeleteMediaAsset: (id: string) => Promise<void>;
   onSyncCloudinary: () => Promise<void>;
+  onRecheckCloudinary: () => Promise<void>;
+  checkingCloudinary: boolean;
   cloudinaryConfigured: boolean | null;
+  cloudinaryStatus: ImageStorageStatus | null;
   onDeleteReview: (reviewId: string) => Promise<void>;
   onSaveSettings: (next: StoreSettings) => Promise<void | { ok: boolean; error?: string }>;
 }
@@ -130,7 +134,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   onAddMediaAsset,
   onDeleteMediaAsset,
   onSyncCloudinary,
+  onRecheckCloudinary,
+  checkingCloudinary,
   cloudinaryConfigured,
+  cloudinaryStatus,
   onDeleteReview,
   onSaveSettings,
 }) => {
@@ -495,7 +502,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               onDeleteMediaAsset={onDeleteMediaAsset}
               onClearMediaLibrary={onClearMediaLibrary}
               onSyncCloudinary={onSyncCloudinary}
+              onRecheckCloudinary={onRecheckCloudinary}
+              checkingCloudinary={checkingCloudinary}
+              onAddMediaAsset={onAddMediaAsset}
               cloudinaryConfigured={cloudinaryConfigured}
+              cloudinaryStatus={cloudinaryStatus}
             />
           )}
 
